@@ -403,7 +403,7 @@ function viewHomeCal() {
     ${recent.length ? `<section class="panel hc-recent">
       <div class="hc-sec"><h2>Recently finished</h2><button class="linkbtn" data-go="inventory">See all</button></div>
       ${recent.map(i => `<button class="rf-row" data-open-item="${i.id}">
-        <span class="rf-thumb">${i.photo ? `<img src="${i.photo}" alt="">` : inventoryArt(i.type)}</span>
+        <span class="rf-thumb">${picFor(i, 160) ? `<img src="${picFor(i, 160)}" alt="" loading="lazy">` : inventoryArt(i.type)}</span>
         <span class="rf-text"><b>${esc(i.name)}</b><small>${i.qty != null ? `${i.qty} made` : TYPE_LABEL[i.type]}</small></span>
         <span class="rf-date">${shortDate(i.date)}</span></button>`).join('')}
     </section>` : ''}
@@ -596,7 +596,7 @@ function batchCard(kind, b) {
   }
 
   return `<button class="card" data-open-batch="${b.id}" data-kind="${kind}">
-    <div class="thumb">${b.photo ? `<img class="photo portrait" src="${b.photo}" alt="">` : kind === 'tincture' ? bottleArt(info.pct) : tinArt()}</div>
+    <div class="thumb">${picFor(b) ? `<img class="photo portrait" src="${picFor(b)}" alt="" loading="lazy">` : kind === 'tincture' ? bottleArt(info.pct) : tinArt()}</div>
     <div>
       <h3>${esc(b.name)}</h3>
       ${batchSize(b) ? `<span class="tag size-tag">${batchSize(b)}</span>` : ''}
@@ -722,7 +722,7 @@ function batchDetail(kind, id) {
   openSheet(`
     <div class="sheet-head"><h2>${esc(b.name)}</h2><button class="iconbtn" data-close aria-label="Close">${ICONS.close}</button></div>
     <div class="detail-bottle">
-      ${b.photo ? `<img class="detail-photo" src="${b.photo}" alt="">` : kind === 'tincture' ? bottleArt(info.pct) : tinArt()}
+      ${picFor(b, 800) ? `<img class="detail-photo" src="${picFor(b, 800)}" alt="">` : kind === 'tincture' ? bottleArt(info.pct) : tinArt()}
       <div>
         <div class="big-left">${leftText(info)}</div>
         <div class="progress"><div class="bar ${info.ready ? 'ready' : ''}"><i style="width:${info.pct}%"></i></div><span class="pct">${info.pct}%</span></div>
@@ -773,7 +773,7 @@ const inFinished = i => isComplete(i) || !TAB_FOR_TYPE[i.type];
 // A strained/poured/blended batch card, with its Bottled and Labeled buttons.
 function finishedCard(i) {
   return `<div class="card" data-open-item="${i.id}" role="button" tabindex="0">
-    <div class="thumb">${i.photo ? `<img class="photo portrait" src="${i.photo}" alt="">` : inventoryArt(i.type)}</div>
+    <div class="thumb">${picFor(i) ? `<img class="photo portrait" src="${picFor(i)}" alt="" loading="lazy">` : inventoryArt(i.type)}</div>
     <div><h3>${esc(i.name)}</h3>
       <p class="meta">${i.type === 'salve' ? 'Poured' : i.type === 'tea' ? 'Blended' : i.type === 'tincture' ? 'Strained' : 'Made'} ${fmtDate(i.date)}${i.started ? `<br>Started ${fmtDate(i.started)}` : ''}${batchSize(i) ? `<br>From a ${batchSize(i)} batch` : ''}</p>
       ${i.size ? `<span class="tag">${esc(i.size)}</span>` : ''}</div>
@@ -949,7 +949,7 @@ function shopLinkLine(r) {
 
 function recipeCard(r) {
   return `<button class="card" data-open-recipe="${r.id}">
-    <div class="thumb">${r.photo ? `<img class="photo" src="${r.photo}" alt="">` : r.type === 'tea' ? teaArt() : sprigArt(r.name)}</div>
+    <div class="thumb">${picFor(r) ? `<img class="photo" src="${picFor(r)}" alt="" loading="lazy">` : r.type === 'tea' ? teaArt() : sprigArt(r.name)}</div>
     <div><h3>${esc(r.name)}</h3><span class="tag">${TYPE_LABEL[r.type]}</span>
       <p class="meta">${esc(r.description || r.ingredients.map(i => i.name).filter(Boolean).join(', '))}</p>
       ${shopLinkLine(r)}</div>
@@ -1027,7 +1027,7 @@ function viewRecipe() {
   return `
     <div class="backbar"><button class="iconbtn" data-act="recipe-back" aria-label="Back">${ICONS.back}</button>
       ${canEdit('recipes') ? '<button class="btn ghost" data-act="edit-recipe" style="min-height:40px">Edit</button>' : ''}</div>
-    <div class="recipe-hero">${r.photo ? `<img class="hero-photo" src="${r.photo}" alt="">` : mountainArt()}
+    <div class="recipe-hero">${picFor(r, 1000) ? `<img class="hero-photo" src="${picFor(r, 1000)}" alt="">` : mountainArt()}
       <h1>${esc(r.name)}</h1><div class="kind">${TYPE_LABEL[r.type]}</div>
       ${r.description ? `<p class="desc">${esc(r.description)}</p>` : ''}
       ${stockFor(r.name) ? `<p class="recipe-stock"><span class="tag shop-tag ${stockFor(r.name).low ? 'low' : ''}">${stockFor(r.name).available} in Shopify</span></p>` : ''}</div>
@@ -1426,7 +1426,7 @@ async function loadShop() {
   if (!sb || !session || !member) return;
   try {
     const [p, s] = await Promise.all([
-      sb.from('shop_products').select('product_id,title,status,available,variants,match_name,low_at,ignored')
+      sb.from('shop_products').select('product_id,title,status,available,variants,match_name,low_at,ignored,image')
         .eq('studio_id', member.studioId).order('title').limit(2000),
       sb.from('shop_sync_status').select('last_ok,last_error,products').eq('studio_id', member.studioId).limit(1),
     ]);
@@ -1452,6 +1452,16 @@ function stockFor(name) {
   if (!list.length) return null;
   return { available: list.reduce((n, p) => n + p.available, 0), low: list.some(p => p.available <= p.low_at) };
 }
+// The linked Shopify product's main image (resized by Shopify's CDN), or ''.
+function shopImage(name, width = 400) {
+  if (!name) return '';
+  const p = shop.products.find(x => x.image && x.match_name && !x.ignored && sameName(x.match_name, name));
+  if (!p) return '';
+  try { const u = new URL(p.image); u.searchParams.set('width', width); return u.href; } catch { return ''; }
+}
+// Her own photo wins; otherwise the Shopify product photo.
+const picFor = (item, width) => item.photo || shopImage(item.name, width);
+
 // The Shopify product currently linked to a name (first one, if several), or ''.
 const linkedProductId = name => (name && shop.products.find(p => p.match_name && !p.ignored && sameName(p.match_name, name))?.product_id) || '';
 
