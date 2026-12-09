@@ -1037,3 +1037,10 @@ button.pp-row:hover, button.pp-row:focus-visible { background: rgba(155,174,130,
 .sup-row { display: grid; grid-template-columns: 1fr 1fr 40px; gap: 6px; margin-bottom: 6px; }
 .sup-row input { min-width: 0; }
 @media (max-width: 420px) { .sup-row { grid-template-columns: 1fr 40px; } .sup-row [data-s=url] { grid-column: 1; grid-row: 2; } .sup-row [data-rm] { grid-row: 1; grid-column: 2; } }
+
+/* Not released + folded Low stock */
+.unrel { display: inline-flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 13px; color: var(--walnut-2); }
+.unrel input { width: 18px; height: 18px; accent-color: var(--forest); }
+.alert-row.unreleased { opacity: .7; }
+.alert-status.unreleased { color: var(--walnut-2); }
+.low-more { display: block; width: 100%; margin-top: 6px; padding: 10px; border: 0; border-top: 1px dashed var(--line); background: none; color: var(--forest); font-weight: 600; font-size: 14px; }

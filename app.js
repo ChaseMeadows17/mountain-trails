@@ -1433,15 +1433,16 @@ function viewAlerts() {
       <button class="btn" data-act="shop-links">Link products</button></div>`;
   }
   const editable = canEdit('inventory');
-  const state3 = p => p.available > p.low_at ? 'ok' : brewingFor(p.match_name) ? 'brewing' : 'alert';
-  const order = { alert: 0, brewing: 1, ok: 2 };
+  const state3 = p => p.unreleased ? 'unreleased' : p.available > p.low_at ? 'ok' : brewingFor(p.match_name) ? 'brewing' : 'alert';
+  const order = { alert: 0, brewing: 1, ok: 2, unreleased: 3 };
   const rows = [...linked].sort((a, b) => order[state3(a)] - order[state3(b)] || a.match_name.localeCompare(b.match_name)).map(p => {
     const s = state3(p);
     return `<div class="alert-row ${s}">
       <div class="alert-info">
         <b>${esc(p.match_name)}</b>
         <small>${esc(p.title)}</small>
-        <span class="alert-status ${s}">${s === 'alert' ? 'Alerting · low, nothing brewing' : s === 'brewing' ? 'Low · a batch is on the way' : 'OK'}</span>
+        <span class="alert-status ${s}">${s === 'alert' ? 'Alerting · low, nothing brewing' : s === 'brewing' ? 'Low · a batch is on the way' : s === 'unreleased' ? 'Not released · no alerts' : 'OK'}</span>
+        <label class="unrel"><input type="checkbox" data-unreleased="${esc(p.product_id)}" ${p.unreleased ? 'checked' : ''} ${editable ? '' : 'disabled'}> Not released yet</label>
       </div>
       <div class="alert-nums">
         <div class="alert-stock"><b>${p.available}</b><small>in stock</small></div>
@@ -1452,7 +1453,7 @@ function viewAlerts() {
   }).join('');
   const alerting = linked.filter(p => state3(p) === 'alert').length;
   return head + `
-    <div class="notice">${ICONS.bell}<span>${alerting ? `<b>${alerting}</b> ${alerting === 1 ? 'product is' : 'products are'} alerting now.` : 'Nothing is alerting right now.'} An alert shows when stock is <b>at or below</b> its number and nothing is brewing.</span></div>
+    <div class="notice">${ICONS.bell}<span>${alerting ? `<b>${alerting}</b> ${alerting === 1 ? 'product is' : 'products are'} alerting now.` : 'Nothing is alerting right now.'} An alert shows when stock is <b>at or below</b> its number and nothing is brewing. Tick <b>Not released yet</b> for products you aren't selling yet.</span></div>
     ${editable ? `<div class="alert-bulk"><span>Set all to</span><input type="number" min="0" max="9999" inputmode="numeric" id="alert-all" value="10" aria-label="Alert number for every product"><button class="btn ghost" data-act="alert-all" style="min-height:40px">Apply to all</button></div>` : ''}
     <div class="alert-list">${rows}</div>`;
 }
@@ -2007,7 +2008,7 @@ async function loadShop() {
   if (!sb || !session || !member) return;
   try {
     const [p, s] = await Promise.all([
-      sb.from('shop_products').select('product_id,title,status,available,variants,match_name,low_at,ignored,image,physical')
+      sb.from('shop_products').select('product_id,title,status,available,variants,match_name,low_at,ignored,image,physical,unreleased')
         .eq('studio_id', member.studioId).order('title').limit(2000),
       sb.from('shop_sync_status').select('last_ok,last_error,products,sales_ok,sales_error').eq('studio_id', member.studioId).limit(1),
     ]);
@@ -2031,7 +2032,7 @@ const sameName = (a, b) => shopNorm(a) === shopNorm(b);
 function stockFor(name) {
   const list = shop.products.filter(p => p.match_name && !p.ignored && sameName(p.match_name, name));
   if (!list.length) return null;
-  return { available: list.reduce((n, p) => n + p.available, 0), low: list.some(p => p.available <= p.low_at) };
+  return { available: list.reduce((n, p) => n + p.available, 0), low: list.some(p => !p.unreleased && p.available <= p.low_at) };
 }
 // The linked Shopify product's main image (resized by Shopify's CDN), or ''.
 function shopImage(name, width = 400) {
@@ -2118,7 +2119,8 @@ function lowStockList() {
 function lowStockCard(cls = '') {
   const list = lowStockList();
   if (!list.length) return '';
-  const rows = list.map(x => {
+  const SHOW = 4, folded = list.length > SHOW + 1 && !ui.lowAll;
+  const rows = (folded ? list.slice(0, SHOW) : list).map(x => {
     let status, attrs, action = `<span class="chev">${ICONS.chev}</span>`;
     if (x.state === 'brewing') {
       const info = batchInfo(x.batch);
@@ -2142,6 +2144,7 @@ function lowStockCard(cls = '') {
   return `<section class="panel low-card ${cls}">
     <div class="hc-sec"><h2>Low stock <span class="low-count ${needs ? 'urgent' : ''}">${list.length}</span></h2><button class="linkbtn" data-go="alerts">Alert settings</button></div>
     ${rows}
+    ${list.length > SHOW + 1 ? `<button class="low-more" data-act="low-all">${folded ? `Show ${list.length - SHOW} more` : 'Show less'}</button>` : ''}
   </section>`;
 }
 
@@ -2827,6 +2830,7 @@ function bindView() {
     else if (act === 'shop-links') shopLinksSheet();
     else if (act === 'shop-sync') syncShopNow();
     else if (act === 'trend-all') { ui.trendAll = !ui.trendAll; render(); }
+    else if (act === 'low-all') { ui.lowAll = !ui.lowAll; render(); }
     else if (act === 'tsort') { state.settings.tinctureSort = t.closest('[data-act]').dataset.val; save(); render(); }
     else if (act === 'alert-all') {
       const n = Math.max(0, Math.min(9999, Math.round(Number($('#alert-all').value) || 0)));
@@ -2861,6 +2865,11 @@ function bindView() {
   const imp = $('#import', v);
   if (imp) imp.onchange = () => { if (imp.files[0]) importData(imp.files[0]); imp.value = ''; };
   if ($('#people-list', v)) bindPeople(v);
+  $$('[data-unreleased]', v).forEach(cb => cb.onchange = async () => {
+    await saveShopLink(cb.dataset.unreleased, { unreleased: cb.checked });
+    render();
+    toast(cb.checked ? 'Marked not released. It won\'t show in Low stock.' : 'Released. Low stock alerts are back on for it.');
+  });
   $$('[data-alertat]', v).forEach(inp => inp.onchange = async () => {
     const n = Math.max(0, Math.min(9999, Math.round(Number(inp.value) || 0)));
     inp.value = n;
