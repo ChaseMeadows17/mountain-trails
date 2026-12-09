@@ -326,6 +326,7 @@ function viewHomeCal() {
     toBottle.length ? [ICONS.bottle, `Bottle ${toBottle.length} ${batchWord(toBottle.length)}`, goAttrs(tabFor(toBottle), 'finish')] : null,
     toLabel.length ? [ICONS.tag, `Label ${toLabel.length} ${batchWord(toLabel.length)}`, goAttrs(tabFor(toLabel), 'finish')] : null,
     shakeNeed ? [ICONS.bottle, `Shake ${plural(shakeNeed, 'jar')}`, 'data-go="infusing"'] : null,
+    ...lowNothingBrewing().map(x => [ICONS.leaf, `${x.name} is low (${x.available} left) · nothing brewing`, `data-act="brew-low" data-name="${esc(x.name)}"`]),
   ].filter(Boolean);
 
   // Coming up: grouped by ready date.
@@ -462,6 +463,10 @@ function viewHome() {
         <span class="hico">${ICONS.bottle}</span>
         <span><b>Shake ${plural(shakeNeed, 'jar')}</b><small>Daily shake</small></span>
         <span class="chev">${ICONS.chev}</span></button>` : '',
+    ...lowNothingBrewing().map(x => `<button class="hrow" data-act="brew-low" data-name="${esc(x.name)}">
+        <span class="hico todo">${ICONS.leaf}</span>
+        <span><b>${esc(x.name)} is low</b><small>${x.available} left in Shopify · nothing brewing</small></span>
+        <span class="chev">${ICONS.chev}</span></button>`),
     todos,
   ].join('');
 
@@ -593,6 +598,7 @@ function batchCard(kind, b) {
     <div>
       <h3>${esc(b.name)}</h3>
       ${batchSize(b) ? `<span class="tag size-tag">${batchSize(b)}</span>` : ''}
+      ${kind === 'tincture' && stockFor(b.name) ? `<span class="tag shop-tag ${stockFor(b.name).low ? 'low' : ''}">${stockFor(b.name).available} in shop</span>` : ''}
       <p class="meta">${k.started} ${fmtDate(b.start)}<br>Ready ${fmtDate(b.ready)}</p>
       <div class="progress"><div class="bar ${barCls}"><i style="width:${info.pct}%"></i></div><span class="pct">${info.pct}%</span></div>
       <div class="left">${leftText(info)}</div>
@@ -617,10 +623,10 @@ const totalGallons = list => list.reduce((n, b) => n + (b.batchAmount || 0) * (T
 
 function findBatch(kind, id) { return state[KIND[kind].list].find(b => b.id === id); }
 
-function batchForm(kind, existing, presetRecipeId) {
+function batchForm(kind, existing, presetRecipeId, presetName) {
   const k = KIND[kind];
   const recipes = state.recipes.filter(r => r.type === kind);
-  const b = existing || { name: '', liquid: '', start: today(), notes: '', recipeId: presetRecipeId || '' };
+  const b = existing || { name: presetName || '', liquid: '', start: today(), notes: '', recipeId: presetRecipeId || '' };
   let days = existing ? daysBetween(existing.start, existing.ready) : kind === 'tincture' ? 56 : 42; // tinctures default to 8 weeks
   if (!existing && presetRecipeId) {
     const r = state.recipes.find(x => x.id === presetRecipeId);
@@ -1187,6 +1193,14 @@ function viewSettings() {
       ${toggle('notifications', 'Phone notifications', permNote)}
       ${toggle('shakeReminders', 'Daily shake reminders', 'Show a "shaken today" check on each infusing jar.')}
     </section>
+    ${shop.status || shop.products.length ? `<section class="group"><h2>Shopify</h2>
+      <div class="row"><div class="label">Stock sync<small>${shop.status?.last_error
+          ? `Last sync had a problem: ${esc(shop.status.last_error.slice(0, 140))}`
+          : shop.status?.last_ok ? `${shop.status.products} products · synced ${timeAgo(shop.status.last_ok)}. Updates every hour.` : 'Updates every hour.'}</small></div>
+        ${canEdit('tinctures') ? '<button class="btn ghost" data-act="shop-sync" style="min-height:40px">Sync now</button>' : ''}</div>
+      <div class="row"><div class="label">Products &amp; links<small>${shop.products.filter(p => p.match_name && !p.ignored).length} products linked to tinctures. Linked products alert you when they run low and nothing is brewing.</small></div>
+        <button class="btn ghost" data-act="shop-links" style="min-height:40px">Open</button></div>
+    </section>` : ''}
     <section class="group"><h2>App</h2>
       <div class="row"><div class="label">Home style<small>Calendar (this week at a glance) or the classic Home. Just changes this device.</small></div>
         <select id="home-style" class="name-input" aria-label="Home style">
@@ -1340,6 +1354,160 @@ async function pullChanges() {
   }
 }
 
+/* ---------- Shopify stock ---------- */
+
+// Stock counts synced hourly from the Shopify store (read-only) by the shopify-sync function.
+const SHOP_KEY = 'mtws-shop-v1';
+let shop = (() => { try { return JSON.parse(localStorage.getItem(SHOP_KEY)) || { products: [], status: null }; } catch (e) { return { products: [], status: null }; } })();
+let shopTimer = null;
+
+async function loadShop() {
+  if (!sb || !session || !member) return;
+  try {
+    const [p, s] = await Promise.all([
+      sb.from('shop_products').select('product_id,title,status,available,variants,match_name,low_at,ignored')
+        .eq('studio_id', member.studioId).order('title').limit(2000),
+      sb.from('shop_sync_status').select('last_ok,last_error,products').eq('studio_id', member.studioId).limit(1),
+    ]);
+    if (p.error) throw p.error;
+    const next = { products: p.data, status: s.data?.[0] || null };
+    const changed = JSON.stringify(next) !== JSON.stringify(shop);
+    shop = next;
+    try { localStorage.setItem(SHOP_KEY, JSON.stringify(shop)); } catch (e) { /* cache only */ }
+    if (!changed) return;
+    if ($('#shop-list')) renderShopList();
+    else if (!$('#sheet-root').firstChild && !document.activeElement?.matches('input, textarea, select')) render();
+  } catch (e) { /* offline or not set up yet: keep the last known numbers */ }
+}
+const scheduleShopLoad = () => { clearTimeout(shopTimer); shopTimer = setTimeout(loadShop, 1500); };
+
+// "Elderberry Tincture (immune support) - 2 oz" and "Elderberry" are the same tincture.
+const shopNorm = t => String(t || '').replace(/\s*[([].*$/, '').replace(/\s*[-–—:]?\s*(tinctures?|extracts?)\b.*$/i, '').trim().toLowerCase();
+const sameName = (a, b) => shopNorm(a) === shopNorm(b);
+
+// Shopify stock for a tincture (all of its linked products added together), or null if none linked.
+function stockFor(name) {
+  const list = shop.products.filter(p => p.match_name && !p.ignored && sameName(p.match_name, name));
+  if (!list.length) return null;
+  return { available: list.reduce((n, p) => n + p.available, 0), low: list.some(p => p.available <= p.low_at) };
+}
+// Something on the way: infusing, ready, or strained and waiting to be bottled/labeled.
+const brewingFor = name => state.tinctures.some(b => sameName(b.name, name))
+  || state.inventory.some(i => i.type === 'tincture' && !isComplete(i) && sameName(i.name, name));
+
+function lowNothingBrewing() {
+  const out = new Map();
+  for (const p of shop.products) {
+    if (!p.match_name || p.ignored || (p.status && p.status !== 'ACTIVE')) continue;
+    const key = shopNorm(p.match_name);
+    if (out.has(key)) continue;
+    const s = stockFor(p.match_name);
+    if (s?.low && !brewingFor(p.match_name)) out.set(key, { name: p.match_name, available: s.available });
+  }
+  return [...out.values()].sort((a, b) => a.available - b.available);
+}
+
+function timeAgo(iso) {
+  const m = Math.round((Date.now() - new Date(iso)) / 60000);
+  return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} hr ago` : fmtDate(iso.slice(0, 10));
+}
+
+async function syncShopNow() {
+  if (!sb || !navigator.onLine) { toast('Connect to the internet to sync with Shopify.'); return; }
+  toast('Syncing with Shopify…');
+  const { data, error } = await sb.functions.invoke('shopify-sync', { method: 'POST', body: {} });
+  if (error || !data?.ok) toast(`Shopify sync didn't work${data?.error ? `: ${data.error.slice(0, 120)}` : '.'}`, 7000);
+  else toast(`Synced ${data.products} products from Shopify.`);
+  await loadShop();
+  if (ui.tab === 'settings') render();
+}
+
+const LINK_NONE = '', LINK_IGNORE = '__ignore', LINK_SELF = '__self';
+const looksLikeTincture = p => /tincture|drops|extract/i.test(p.title) || !!p.match_name;
+const cleanTitle = t => String(t || '').replace(/\s*[([].*$/, '').replace(/\s*[-–—:]?\s*(tinctures?|extracts?)\b.*$/i, '').trim();
+
+// Every tincture name she uses, for the link dropdowns.
+function tinctureNames() {
+  const names = new Map();
+  const add = n => { if (n && !names.has(shopNorm(n))) names.set(shopNorm(n), n); };
+  state.tinctures.forEach(b => add(b.name));
+  state.inventory.filter(i => i.type === 'tincture').forEach(i => add(i.name));
+  state.recipes.filter(r => r.type === 'tincture').forEach(r => add(r.name));
+  shop.products.forEach(p => add(p.match_name));
+  return [...names.values()].sort((a, b) => a.localeCompare(b));
+}
+
+function renderShopList() {
+  const box = $('#shop-list');
+  if (!box) return;
+  const q = (ui.shopQ || '').toLowerCase();
+  const f = ui.shopFilter || 'tinct';
+  const editable = canEdit('inventory');
+  const names = tinctureNames();
+  const list = shop.products
+    .filter(p => f === 'all' || (f === 'linked' ? p.match_name && !p.ignored : looksLikeTincture(p) && !p.ignored))
+    .filter(p => !q || p.title.toLowerCase().includes(q) || (p.match_name || '').toLowerCase().includes(q));
+  box.innerHTML = list.map(p => {
+    const value = p.ignored ? LINK_IGNORE : p.match_name || LINK_NONE;
+    const sizes = (p.variants || []).length > 1 ? ` · ${p.variants.map(v => `${esc(v.title)} ${v.available}`).join(', ')}` : '';
+    const s = p.match_name && !p.ignored ? stockFor(p.match_name) : null;
+    return `<div class="shop-row ${p.available <= p.low_at && p.match_name && !p.ignored ? 'low' : ''}">
+      <div class="shop-info"><b>${esc(p.title)}</b><small>${p.available} in stock${sizes}${p.status && p.status !== 'ACTIVE' ? ' · not active' : ''}${s && !brewingFor(p.match_name) && s.low ? ' · <span class="shop-warn">low, nothing brewing</span>' : ''}</small></div>
+      <div class="shop-ctrls">
+        <select data-link="${esc(p.product_id)}" ${editable ? '' : 'disabled'} aria-label="Tincture for ${esc(p.title)}">
+          <option value="${LINK_NONE}" ${value === LINK_NONE ? 'selected' : ''}>Not linked</option>
+          <option value="${LINK_SELF}">Link as “${esc(cleanTitle(p.title))}”</option>
+          ${names.map(n => `<option value="${esc(n)}" ${value === n ? 'selected' : ''}>${esc(n)}</option>`).join('')}
+          <option value="${LINK_IGNORE}" ${value === LINK_IGNORE ? 'selected' : ''}>Not a tincture</option>
+        </select>
+        <label class="lowat">Low at <input type="number" min="0" max="9999" inputmode="numeric" data-lowat="${esc(p.product_id)}" value="${p.low_at}" ${editable ? '' : 'disabled'}></label>
+      </div>
+    </div>`;
+  }).join('') || '<p class="fineprint">No products here.</p>';
+}
+
+async function saveShopLink(id, changes) {
+  const p = shop.products.find(x => x.product_id === id);
+  if (!p) return;
+  Object.assign(p, changes);
+  try { localStorage.setItem(SHOP_KEY, JSON.stringify(shop)); } catch (e) { /* cache only */ }
+  const { error } = await sb.from('shop_products').update(changes).eq('studio_id', member.studioId).eq('product_id', id);
+  if (error) toast(navigator.onLine ? 'Couldn\'t save that link. Try again.' : 'Connect to the internet to change links.');
+}
+
+function shopLinksSheet() {
+  openSheet(`<div class="sheet-head"><h2>Shopify products</h2><button class="iconbtn" data-close aria-label="Close">${ICONS.close}</button></div>
+    <p class="fineprint" style="text-align:left;margin:0 0 12px">Link each Shopify product to the tincture it is. When a linked product drops to its “low at” number and nothing is brewing for it, it shows on Home and sends a morning notification.</p>
+    <label class="search" style="margin-bottom:10px">${ICONS.search}<input type="search" id="shop-q" placeholder="Search products…" value="${esc(ui.shopQ || '')}" aria-label="Search Shopify products"></label>
+    <div class="chips">${[['tinct', 'Tinctures'], ['linked', 'Linked'], ['all', 'All products']].map(([v, l]) =>
+      `<button class="chip" data-shopf="${v}" aria-pressed="${(ui.shopFilter || 'tinct') === v}">${l}</button>`).join('')}</div>
+    <div id="shop-list" class="shop-list"></div>`, sheet => {
+    renderShopList();
+    $('#shop-q', sheet).oninput = e => { ui.shopQ = e.target.value; renderShopList(); };
+    sheet.addEventListener('click', e => {
+      const c = e.target.closest('[data-shopf]');
+      if (!c) return;
+      ui.shopFilter = c.dataset.shopf;
+      $$('[data-shopf]', sheet).forEach(x => x.setAttribute('aria-pressed', String(x === c)));
+      renderShopList();
+    });
+    sheet.addEventListener('change', e => {
+      const sel = e.target.closest('[data-link]');
+      if (sel) {
+        const p = shop.products.find(x => x.product_id === sel.dataset.link);
+        const v = sel.value;
+        const changes = v === LINK_IGNORE ? { match_name: null, ignored: true }
+          : v === LINK_NONE ? { match_name: null, ignored: false }
+          : { match_name: v === LINK_SELF ? cleanTitle(p.title) : v, ignored: false };
+        saveShopLink(sel.dataset.link, changes).then(renderShopList);
+        return;
+      }
+      const low = e.target.closest('[data-lowat]');
+      if (low) saveShopLink(low.dataset.lowat, { low_at: Math.max(0, Math.round(Number(low.value) || 0)) });
+    });
+  });
+}
+
 /* ---------- Live updates (Supabase Realtime) ---------- */
 
 // Every open app listens for changes to the studio's items and applies them the moment
@@ -1354,9 +1522,11 @@ function startLive() {
     .on('postgres_changes', { event: '*', schema: 'public', table: TABLE, filter: `studio_id=eq.${studio}` }, applyLive)
     // Deletes can't be filtered by Realtime, so take them all and check the studio here.
     .on('postgres_changes', { event: 'DELETE', schema: 'public', table: TABLE }, applyLive)
+    // Shopify stock changes arrive in a burst each hourly sync; reload once it settles.
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'shop_products', filter: `studio_id=eq.${studio}` }, scheduleShopLoad)
     .subscribe(status => {
       // On first connect and after any reconnect, catch up on anything missed.
-      if (status === 'SUBSCRIBED') pullChanges();
+      if (status === 'SUBSCRIBED') { pullChanges(); loadShop(); }
     });
 }
 
@@ -1579,6 +1749,8 @@ async function signOut() {
   localStorage.removeItem(SYNCED_KEY);
   localStorage.removeItem(MEMBER_KEY);
   localStorage.removeItem(PIN_KEY);
+  localStorage.removeItem(SHOP_KEY);
+  shop = { products: [], status: null };
   state = defaultState();
   session = null;
   member = null;
@@ -1627,6 +1799,7 @@ async function enterApp() {
   render();
   setTimeout(checkReminders, 600);
   pullChanges();
+  loadShop();
   startLive();
   // Phones can get a new push address after updates; re-register quietly.
   if (state.settings.notifications && 'Notification' in window && Notification.permission === 'granted') subscribePush();
@@ -1777,10 +1950,12 @@ function openSheet(html, mount) {
 }
 
 function closeSheet() {
+  const wasShopList = !!$('#shop-list');
   $('#sheet-root').innerHTML = '';
   document.body.style.overflow = '';
   if (heldWhileEditing) { heldWhileEditing = false; setTimeout(pullChanges, 50); }
   if (updateWaiting) setTimeout(reloadForUpdate, 300);
+  if (wasShopList) render();
 }
 
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('#sheet-root').firstChild) closeSheet(); });
@@ -1866,6 +2041,13 @@ function bindView() {
     else if (act === 'sync-now') pullChanges().then(() => toast(syncText()));
     else if (act === 'refresh-app') refreshApp();
     else if (act === 'set-pin') setPinFlow();
+    else if (act === 'brew-low') {
+      const name = t.closest('[data-act]').dataset.name;
+      const recipe = state.recipes.find(r => r.type === 'tincture' && sameName(r.name, name));
+      if (canEdit('tinctures')) batchForm('tincture', null, recipe?.id, name); else go('infusing');
+    }
+    else if (act === 'shop-links') shopLinksSheet();
+    else if (act === 'shop-sync') syncShopNow();
     else if (act === 'clear-pin') { if (confirm('Turn off the PIN on this device?')) { localStorage.removeItem(PIN_KEY); render(); toast('PIN turned off.'); } }
   };
 
@@ -2105,7 +2287,7 @@ document.addEventListener('visibilitychange', () => {
 window.addEventListener('online', () => pullChanges());
 // Live updates handle changes instantly; this is a safety net in case the connection dropped quietly.
 setInterval(() => {
-  if (document.visibilityState === 'visible' && !document.body.classList.contains('signed-out')) loadMembership().then(m => m ? (startLive(), pullChanges()) : showNotMember());
+  if (document.visibilityState === 'visible' && !document.body.classList.contains('signed-out')) loadMembership().then(m => m ? (startLive(), pullChanges(), loadShop()) : showNotMember());
 }, 5 * 60 * 1000);
 
 /* ---------- Automatic updates ---------- */
