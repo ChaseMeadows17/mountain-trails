@@ -837,3 +837,10 @@ button { cursor: pointer; }
   .journey-card { grid-area: journey; } .cal-card { grid-area: cal; } .recent-card { grid-area: recent; }
   .home-fab { right: 36px; bottom: 32px; }
 }
+
+/* Batch size */
+.size-picks { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+.size-picks .chip { min-height: 40px; padding: 6px 16px; }
+.size-tag { margin: 3px 0 0; }
+.tl2-gal { color: var(--walnut-2); font-size: 12.5px; white-space: nowrap; }
+.kv .linkbtn { padding: 0; }

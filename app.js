@@ -330,7 +330,7 @@ function viewHomeCal() {
     return `<li><button class="tl2" ${g.items.length === 1 ? `data-open-batch="${g.items[0].b.id}" data-kind="${g.items[0].kind}"` : `data-day="${g.date}"`}>
       <span class="tl2-date"><b>${d.toLocaleDateString(undefined, { weekday: 'short' })}</b><small>${d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</small></span>
       <span class="tl2-dot" aria-hidden="true"></span>
-      <span class="tl2-names">${g.items.map(x => esc(x.b.name)).join(', ')}</span>
+      <span class="tl2-names">${g.items.map(x => esc(x.b.name)).join(', ')}${totalGallons(g.items.map(x => x.b)) ? `<small class="tl2-gal"> · ${fmtQty(totalGallons(g.items.map(x => x.b)))} gal</small>` : ''}</span>
       <span class="tl2-when">${whenText(g.left).replace(/^In /, 'in ')}</span></button></li>`;
   }).join('');
 
@@ -539,7 +539,9 @@ function viewBatches(kind) {
   const shown = f === 'finish' ? [] : all.filter(b => f === 'all' || (f === 'ready') === batchInfo(b).ready);
 
   const head = kind === 'tincture'
-    ? pageHead(sprigArt('lavender', 56, 56), 'Tinctures', 'Track your tinctures and never miss a harvest.', 'add-batch')
+    ? pageHead(sprigArt('lavender', 56, 56), 'Tinctures', totalGallons(all.filter(b => !batchInfo(b).ready))
+        ? `${fmtQty(totalGallons(all.filter(b => !batchInfo(b).ready)))} gal infusing · ${plural(all.filter(b => !batchInfo(b).ready).length, 'jar')}`
+        : 'Track your tinctures and never miss a harvest.', 'add-batch')
     : pageHead(sprigArt('calendula', 56, 56), 'Salves', 'Track your salve batches from start to finish.', 'add-batch');
 
   if (!all.length && !pending.length) {
@@ -581,6 +583,7 @@ function batchCard(kind, b) {
     <div class="thumb">${kind === 'tincture' ? bottleArt(info.pct) : tinArt()}</div>
     <div>
       <h3>${esc(b.name)}</h3>
+      ${batchSize(b) ? `<span class="tag size-tag">${batchSize(b)}</span>` : ''}
       <p class="meta">${k.started} ${fmtDate(b.start)}<br>Ready ${fmtDate(b.ready)}</p>
       <div class="progress"><div class="bar ${barCls}"><i style="width:${info.pct}%"></i></div><span class="pct">${info.pct}%</span></div>
       <div class="left">${leftText(info)}</div>
@@ -589,6 +592,19 @@ function batchCard(kind, b) {
     ${badge || shake ? `<div class="wide">${badge} ${shake}</div>` : ''}
   </button>`;
 }
+
+// Batch size (tinctures only): batchAmount + batchUnit ('gal' | 'qt' | 'oz').
+const TO_GAL = { gal: 1, qt: 0.25, oz: 1 / 128 };
+const SIZE_PICKS = [0.5, 1, 1.5, 2];
+// 0.5 -> "½", 1.5 -> "1½", 2 -> "2"
+function fmtQty(n) {
+  const quarters = Math.round(n * 4);
+  if (Math.abs(quarters / 4 - n) > 0.01) return String(Math.round(n * 100) / 100);
+  const whole = Math.floor(quarters / 4), frac = ['', '¼', '½', '¾'][quarters % 4];
+  return (whole || !frac ? String(whole) : '') + frac;
+}
+const batchSize = b => b.batchAmount ? `${fmtQty(b.batchAmount)} ${b.batchUnit || 'gal'}` : '';
+const totalGallons = list => list.reduce((n, b) => n + (b.batchAmount || 0) * (TO_GAL[b.batchUnit || 'gal'] || 0), 0);
 
 function findBatch(kind, id) { return state[KIND[kind].list].find(b => b.id === id); }
 
@@ -611,6 +627,10 @@ function batchForm(kind, existing, presetRecipeId) {
         <select name="recipeId"><option value="">— None —</option>
         ${recipes.map(r => `<option value="${r.id}" ${r.id === b.recipeId ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></label>` : ''}
       <label class="field"><span>Name</span><input name="name" required value="${esc(b.name)}" placeholder="${kind === 'tincture' ? 'e.g. Elderberry' : 'e.g. Calendula Salve'}"></label>
+      ${kind === 'tincture' ? `<div class="field" id="size-field"><span>Batch size</span>
+        <div class="size-picks">${SIZE_PICKS.map(v => `<button type="button" class="chip" data-size="${v}" aria-pressed="${b.batchAmount === v && (b.batchUnit || 'gal') === 'gal'}">${fmtQty(v)} gal</button>`).join('')}</div>
+        <div class="two"><input type="number" name="batchAmount" min="0" step="any" inputmode="decimal" placeholder="Other amount" value="${b.batchAmount ?? ''}">
+          <select name="batchUnit">${['gal', 'qt', 'oz'].map(u => `<option value="${u}" ${(b.batchUnit || 'gal') === u ? 'selected' : ''}>${u === 'gal' ? 'gallons' : u === 'qt' ? 'quarts' : 'ounces'}</option>`).join('')}</select></div></div>` : ''}
       <label class="field"><span>${k.liquid}</span><input name="liquid" value="${esc(b.liquid)}" placeholder="${k.liquidHint}"></label>
       <label class="field"><span>${kind === 'tincture' ? 'Start date' : 'Oil start date'}</span><input type="date" name="start" required value="${b.start}"></label>
       <div class="field"><span>${kind === 'tincture' ? 'Infuse for' : 'Oil infuses for'}</span>
@@ -626,6 +646,11 @@ function batchForm(kind, existing, presetRecipeId) {
       $('#calc', sheet).textContent = form.start.value && n > 0 ? `Ready on ${fmtDate(addDays(form.start.value, n))}` : '';
     };
     form.addEventListener('input', calc);
+    // Quick-pick sizes fill the amount box; typing a different amount clears the highlight.
+    const markSize = () => $$('[data-size]', sheet).forEach(c => c.setAttribute('aria-pressed',
+      String(Number(form.batchAmount.value) === Number(c.dataset.size) && form.batchUnit.value === 'gal')));
+    $$('[data-size]', sheet).forEach(c => c.onclick = () => { form.batchAmount.value = c.dataset.size; form.batchUnit.value = 'gal'; markSize(); });
+    if (form.batchAmount) { form.batchAmount.oninput = markSize; form.batchUnit.onchange = markSize; }
     form.recipeId?.addEventListener('change', () => {
       const r = state.recipes.find(x => x.id === form.recipeId.value);
       if (!r) return;
@@ -649,6 +674,11 @@ function batchForm(kind, existing, presetRecipeId) {
         notes: form.notes.value.trim(),
         recipeId: form.recipeId ? form.recipeId.value : '',
       };
+      if (form.batchAmount) {
+        const amt = Number(form.batchAmount.value);
+        data.batchAmount = amt > 0 ? amt : null;
+        data.batchUnit = form.batchUnit.value;
+      }
       if (existing) {
         if (existing.ready !== data.ready) existing.notifiedReady = false;
         Object.assign(existing, data);
@@ -681,6 +711,7 @@ function batchDetail(kind, id) {
       <dt>${k.started}</dt><dd>${fmtDate(b.start)}</dd>
       <dt>Ready</dt><dd>${fmtDate(b.ready)}</dd>
       <dt>Steep time</dt><dd>${fmtDuration(info.total)}</dd>
+      ${kind === 'tincture' ? `<dt>Batch size</dt><dd>${batchSize(b) || (canEdit(k.list) ? '<button class="linkbtn" data-add-size>Add batch size</button>' : 'Not set')}</dd>` : ''}
       ${b.liquid ? `<dt>${k.liquid}</dt><dd>${esc(b.liquid)}</dd>` : ''}
       ${recipe ? `<dt>Recipe</dt><dd>${esc(recipe.name)}</dd>` : ''}
     </dl>
@@ -692,6 +723,8 @@ function batchDetail(kind, id) {
     </div>` : ''}`, sheet => {
     if (!canEdit(k.list)) return;
     $('[data-edit]', sheet).onclick = () => batchForm(kind, b);
+    const addSize = $('[data-add-size]', sheet);
+    if (addSize) addSize.onclick = () => { batchForm(kind, b); setTimeout(() => $('#size-field')?.scrollIntoView({ block: 'center' }), 50); };
     $('[data-finish]', sheet).onclick = () => finishForm(kind, b);
     $('[data-delete]', sheet).onclick = () => {
       if (!confirm(`Delete "${b.name}"? This can't be undone.`)) return;
@@ -720,7 +753,7 @@ function finishedCard(i) {
   return `<div class="card" data-open-item="${i.id}" role="button" tabindex="0">
     <div class="thumb">${inventoryArt(i.type)}</div>
     <div><h3>${esc(i.name)}</h3>
-      <p class="meta">${i.type === 'salve' ? 'Poured' : i.type === 'tea' ? 'Blended' : i.type === 'tincture' ? 'Strained' : 'Made'} ${fmtDate(i.date)}${i.started ? `<br>Started ${fmtDate(i.started)}` : ''}</p>
+      <p class="meta">${i.type === 'salve' ? 'Poured' : i.type === 'tea' ? 'Blended' : i.type === 'tincture' ? 'Strained' : 'Made'} ${fmtDate(i.date)}${i.started ? `<br>Started ${fmtDate(i.started)}` : ''}${batchSize(i) ? `<br>From a ${batchSize(i)} batch` : ''}</p>
       ${i.size ? `<span class="tag">${esc(i.size)}</span>` : ''}</div>
     ${i.qty != null ? `<div class="made"><b>${i.qty}</b><small>made</small></div>` : `<span class="chev">${ICONS.chev}</span>`}
     ${checkChips(i)}
@@ -778,6 +811,7 @@ function finishForm(kind, b) {
         id: uid(), type: kind, name: f.name.value.trim(), size: f.size.value.trim(),
         qty: f.qty.value === '' ? null : Math.max(0, Number(f.qty.value)), date: f.date.value,
         started: b.start, notes: b.notes || '',
+        batchAmount: b.batchAmount || null, batchUnit: b.batchUnit || null,
         bottled: checkValue(f.bottled.checked), labeled: checkValue(f.labeled.checked),
       });
       const list = KIND[kind].list;
