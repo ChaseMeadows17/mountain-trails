@@ -32,6 +32,14 @@ function load() {
 }
 
 let state = load();
+applyTheme();
+
+// Look: the parchment theme is the default; "night" is the dark Mountain night theme (this device only).
+function applyTheme() {
+  const night = state.settings.theme === 'night';
+  document.documentElement.dataset.theme = night ? 'night' : 'parchment';
+  document.querySelector('meta[name=theme-color]')?.setAttribute('content', night ? '#0B1812' : '#2E4B32');
+}
 
 // An old emailed link leaves "#error=...otp_expired" in the address. The sign-in library
 // treats that as a failed sign-in and clears the saved session, so it must be removed
@@ -1844,6 +1852,11 @@ function viewSettings() {
         <button class="btn ghost" data-act="shop-links" style="min-height:40px">Open</button></div>
     </section>` : ''}
     <section class="group"><h2>App</h2>
+      <div class="row"><div class="label">Look<small>Parchment, or the dark mountain Night look. Just changes this device.</small></div>
+        <select id="theme" class="name-input" aria-label="Look">
+          <option value="parchment" ${s.theme !== 'night' ? 'selected' : ''}>Parchment</option>
+          <option value="night" ${s.theme === 'night' ? 'selected' : ''}>Night</option>
+        </select></div>
       <div class="row"><div class="label">Home style<small>Calendar (this week at a glance) or the classic Home. Just changes this device.</small></div>
         <select id="home-style" class="name-input" aria-label="Home style">
           <option value="calendar" ${s.homeStyle !== 'classic' ? 'selected' : ''}>Calendar</option>
@@ -2876,6 +2889,8 @@ function bindView() {
     await saveShopLink(inp.dataset.alertat, { low_at: n });
     render();
   });
+  const themeSel = $('#theme', v);
+  if (themeSel) themeSel.onchange = () => { state.settings.theme = themeSel.value; save(); applyTheme(); };
   const homeStyle = $('#home-style', v);
   if (homeStyle) homeStyle.onchange = () => {
     state.settings.homeStyle = homeStyle.value;
