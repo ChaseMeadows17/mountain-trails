@@ -639,7 +639,7 @@ function batchForm(kind, existing, presetRecipeId, presetName) {
   openSheet(`
     <div class="sheet-head"><h2>${existing ? 'Edit' : 'New'} ${kind === 'tincture' ? 'tincture' : 'salve batch'}</h2>
       <button class="iconbtn" data-close aria-label="Close">${ICONS.close}</button></div>
-    <form id="bf">
+    <form id="bf" data-guard="Discard this batch? What you've typed will be lost.">
       ${recipes.length ? `<label class="field"><span>From recipe (optional)</span>
         <select name="recipeId"><option value="">— None —</option>
         ${recipes.map(r => `<option value="${r.id}" ${r.id === b.recipeId ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></label>` : ''}
@@ -1108,14 +1108,34 @@ function squarePhoto(file, size = 360) {
   });
 }
 
+// Unsaved recipe work is kept on this phone as she types, so a reload (the iPhone photo picker
+// can cause one), a crash or a dead battery never loses it. Cleared on save, delete or discard.
+const RECIPE_DRAFT_KEY = 'mtws-recipe-draft-v1';
+function readRecipeDraft() { try { return JSON.parse(localStorage.getItem(RECIPE_DRAFT_KEY)); } catch (e) { return null; } }
+function clearRecipeDraft() { try { localStorage.removeItem(RECIPE_DRAFT_KEY); } catch (e) { /* ignore */ } }
+// After the app (re)opens: bring back a recipe she was in the middle of.
+function resumeRecipeDraft() {
+  const d = readRecipeDraft();
+  if (!d || !canEdit('recipes') || $('#sheet-root').firstChild) return;
+  if (Date.now() - (d.savedAt || 0) > 14 * 864e5) { clearRecipeDraft(); return; }
+  const existing = d.forId === 'new' ? null : state.recipes.find(x => x.id === d.forId);
+  if (d.forId !== 'new' && !existing) { clearRecipeDraft(); return; }
+  recipeForm(existing, d.data?.type || 'tincture');
+}
+
 function recipeForm(existing, presetType = 'tincture') {
-  const r = existing || { name: '', type: presetType, description: '', infuseDays: presetType === 'tea' ? 0 : presetType === 'tincture' ? 56 : 42, infuseText: '', yield: '', ingredients: [{ name: '', amount: '' }], steps: [], notes: '' };
+  const base = existing || { name: '', type: presetType, description: '', infuseDays: presetType === 'tea' ? 0 : presetType === 'tincture' ? 56 : 42, infuseText: '', yield: '', ingredients: [{ name: '', amount: '' }], steps: [], notes: '' };
+  const forId = existing ? existing.id : 'new';
+  const draft = readRecipeDraft();
+  const restored = draft && draft.forId === forId && draft.data ? draft : null;
+  const r = restored ? { ...base, ...restored.data } : base;
   const days = r.infuseDays || 0;
   const useWeeks = days % 7 === 0;
   const ingRow = (i = { name: '', amount: '' }) => `<div class="ingrow"><input placeholder="Herb or ingredient" value="${esc(i.name)}" data-ing="name"><input placeholder="1 part" value="${esc(i.amount)}" data-ing="amount"><button type="button" class="iconbtn" data-rm aria-label="Remove">${ICONS.close}</button></div>`;
   openSheet(`
     <div class="sheet-head"><h2>${existing ? 'Edit recipe' : 'New recipe'}</h2><button class="iconbtn" data-close aria-label="Close">${ICONS.close}</button></div>
-    <form id="rf">
+    ${restored ? `<p class="draft-note">${ICONS.leaf}<span>Picked up where you left off.</span><button type="button" class="linkbtn" data-draft-reset>Start over</button></p>` : ''}
+    <form id="rf" data-guard="Discard this recipe? What you've typed will be lost.">
       <label class="field"><span>Name</span><input name="name" required value="${esc(r.name)}" placeholder="e.g. Immune Support Tincture"></label>
       <div class="field"><span>Photo (optional)</span>
         <div class="photo-pick">
@@ -1129,7 +1149,7 @@ function recipeForm(existing, presetType = 'tincture') {
       ${shop.products.length ? `<label class="field"><span>Shopify product</span>
         <select name="shopProduct">
           <option value="">— Not linked —</option>
-          ${[...shop.products].sort((a, b) => a.title.localeCompare(b.title)).map(p => `<option value="${esc(p.product_id)}" ${p.product_id === linkedProductId(r.name) ? 'selected' : ''}>${esc(p.title)} · ${p.available} in stock</option>`).join('')}
+          ${[...shop.products].sort((a, b) => a.title.localeCompare(b.title)).map(p => `<option value="${esc(p.product_id)}" ${p.product_id === (r.shopProduct !== undefined ? r.shopProduct : linkedProductId(r.name)) ? 'selected' : ''}>${esc(p.title)} · ${p.available} in stock</option>`).join('')}
         </select>
         <small>Shows this recipe's Shopify stock, and flags it when it runs low with nothing brewing.</small></label>` : ''}
       <label class="field"><span>Short description</span><input name="description" value="${esc(r.description)}" placeholder="What it's for"></label>
@@ -1165,19 +1185,59 @@ function recipeForm(existing, presetType = 'tincture') {
       const file = e.target.files[0];
       e.target.value = '';
       if (!file) return;
-      try { photo = await squarePhoto(file); showPhoto(); }
+      try { photo = await squarePhoto(file); showPhoto(); sheet.dataset.dirty = '1'; saveDraft(); }
       catch (err) { toast('Couldn\'t open that picture. Try a different one.'); }
     };
-    $('#photo-rm', sheet).onclick = () => { photo = ''; showPhoto(); };
+    $('#photo-rm', sheet).onclick = () => { photo = ''; showPhoto(); saveDraft(); };
+
+    const collect = () => ({
+      name: form.name.value, type: form.type.value, description: form.description.value,
+      infuseDays: form.type.value === 'tea' ? 0 : (Number(form.amount.value) || 0) * Number(form.unit.value),
+      infuseText: form.infuseText.value,
+      ingredients: $$('.ingrow', ings).map(row => ({ name: $('[data-ing=name]', row).value, amount: $('[data-ing=amount]', row).value })).filter(i => i.name || i.amount),
+      steps: form.steps.value.split('\n'), notes: form.notes.value, photo,
+      ...(form.shopProduct ? { shopProduct: form.shopProduct.value } : {}),
+    });
+    let draftTimer;
+    function saveDraft() {
+      clearTimeout(draftTimer);
+      draftTimer = setTimeout(() => {
+        if (!form.isConnected) return;
+        const data = collect();
+        try { localStorage.setItem(RECIPE_DRAFT_KEY, JSON.stringify({ forId, savedAt: Date.now(), data })); }
+        catch (e) { try { localStorage.setItem(RECIPE_DRAFT_KEY, JSON.stringify({ forId, savedAt: Date.now(), data: { ...data, photo: base.photo || '' } })); } catch (e2) { /* full */ } }
+      }, 250);
+    }
+    form.addEventListener('input', saveDraft);
+    form.addEventListener('change', saveDraft);
+    ings.addEventListener('click', e => { if (e.target.closest('[data-rm]')) { sheet.dataset.dirty = '1'; saveDraft(); } });
+    $('[data-add-ing]', sheet).addEventListener('click', saveDraft);
+    sheet.addEventListener('discard', () => { clearTimeout(draftTimer); clearRecipeDraft(); });
+    if (restored) sheet.dataset.dirty = '1';
+    const reset = $('[data-draft-reset]', sheet);
+    if (reset) reset.onclick = () => {
+      if (!confirm('Start over? What you typed before will be cleared.')) return;
+      clearRecipeDraft(); closeSheet(); recipeForm(existing, presetType);
+    };
+    // The keyboard's Go/Return key moves to the next box instead of saving half a recipe.
+    form.addEventListener('keydown', e => {
+      if (e.key !== 'Enter' || !e.target.matches('input')) return;
+      e.preventDefault();
+      const boxes = $$('input:not([type=file]):not([hidden]), select, textarea', form).filter(x => x.offsetParent !== null);
+      const next = boxes[boxes.indexOf(e.target) + 1];
+      if (next) next.focus(); else e.target.blur();
+    });
+
     form.addEventListener('submit', e => {
       e.preventDefault();
+      clearTimeout(draftTimer);
       const data = {
         name: form.name.value.trim(),
         type: form.type.value,
         description: form.description.value.trim(),
         infuseDays: form.type.value === 'tea' ? 0 : (Number(form.amount.value) || 0) * Number(form.unit.value),
         infuseText: form.type.value === 'tea' ? form.infuseText.value.trim() : '',
-        yield: r.yield || '',
+        yield: base.yield || '',
         ingredients: $$('.ingrow', ings).map(row => ({ name: $('[data-ing=name]', row).value.trim(), amount: $('[data-ing=amount]', row).value.trim() })).filter(i => i.name),
         steps: form.steps.value.split('\n').map(s => s.trim()).filter(Boolean),
         notes: form.notes.value.trim(),
@@ -1185,17 +1245,19 @@ function recipeForm(existing, presetType = 'tincture') {
       };
       // Shopify link: point the chosen product at this recipe's name (and let go of the old one).
       if (form.shopProduct) {
-        const before = linkedProductId(r.name), chosen = form.shopProduct.value;
+        const before = linkedProductId(base.name), chosen = form.shopProduct.value;
         if (before && before !== chosen) saveShopLink(before, { match_name: null, ignored: false });
-        if (chosen && (chosen !== before || data.name !== r.name)) saveShopLink(chosen, { match_name: data.name, ignored: false });
+        if (chosen && (chosen !== before || data.name !== base.name)) saveShopLink(chosen, { match_name: data.name, ignored: false });
       }
       if (existing) Object.assign(existing, data);
       else { const id = uid(); state.recipes.push({ id, ...data }); ui.recipeId = id; ui.recipeTab = 'details'; }
+      clearRecipeDraft();
       save(); closeSheet(); render();
     });
     const del = $('[data-delete]', sheet);
     if (del) del.onclick = () => {
-      if (!confirm(`Delete the recipe "${r.name}"?`)) return;
+      if (!confirm(`Delete the recipe "${base.name}"?`)) return;
+      clearRecipeDraft();
       state.recipes = state.recipes.filter(x => x.id !== r.id);
       ui.recipeId = null;
       save(); closeSheet(); render();
@@ -1930,6 +1992,7 @@ async function enterApp() {
   pullChanges();
   loadShop();
   startLive();
+  setTimeout(resumeRecipeDraft, 300);
   // Phones can get a new push address after updates; re-register quietly.
   if (state.settings.notifications && 'Notification' in window && Notification.permission === 'granted') subscribePush();
 }
@@ -2071,11 +2134,22 @@ function openSheet(html, mount) {
   root.innerHTML = `<div class="scrim"><div class="sheet" role="dialog" aria-modal="true"><div class="grab"></div>${html}</div></div>`;
   const scrim = $('.scrim', root);
   const sheet = $('.sheet', root);
-  scrim.addEventListener('click', e => { if (e.target === scrim || e.target.closest('[data-close]')) closeSheet(); });
+  scrim.addEventListener('click', e => { if (e.target === scrim || e.target.closest('[data-close]')) requestCloseSheet(); });
+  // Forms marked data-guard ask before throwing away changes (a stray tap outside, the X, Esc).
+  const guarded = sheet.querySelector('form[data-guard]');
+  if (guarded) ['input', 'change'].forEach(t => guarded.addEventListener(t, () => { sheet.dataset.dirty = '1'; }));
   document.body.style.overflow = 'hidden';
   mount?.(sheet);
   const first = sheet.querySelector('input:not([type=hidden]), select, textarea, button');
   if (first && first.matches('input, select, textarea') && !matchMedia('(pointer: coarse)').matches) first.focus();
+}
+
+function requestCloseSheet() {
+  const sheet = $('#sheet-root .sheet');
+  const guarded = sheet?.querySelector('form[data-guard]');
+  if (sheet && guarded && sheet.dataset.dirty && !confirm(guarded.dataset.guard)) return;
+  sheet?.dispatchEvent(new Event('discard'));
+  closeSheet();
 }
 
 function closeSheet() {
@@ -2087,7 +2161,7 @@ function closeSheet() {
   if (wasShopList) render();
 }
 
-document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('#sheet-root').firstChild) closeSheet(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('#sheet-root').firstChild) requestCloseSheet(); });
 
 /* ================= View bindings ================= */
 

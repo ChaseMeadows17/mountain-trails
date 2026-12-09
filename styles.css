@@ -950,3 +950,11 @@ button { cursor: pointer; }
 .low-start { font-size: 13px; font-weight: 600; color: var(--parchment); background: var(--forest); border-radius: 8px; padding: 6px 10px; white-space: nowrap; }
 .low-row .chev { width: 18px; height: 18px; color: var(--walnut-2); }
 .classic-low { margin-bottom: 14px; }
+
+/* Restored recipe draft */
+.draft-note { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; padding: 8px 12px; border-radius: 10px; background: rgba(155,174,130,.22); color: var(--forest); font-size: 14px; }
+.draft-note svg { width: 18px; height: 18px; flex: none; }
+.draft-note span { flex: 1; }
+
+/* Anything marked hidden stays hidden, whatever its display style. */
+[hidden] { display: none !important; }
