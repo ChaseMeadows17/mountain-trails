@@ -852,3 +852,32 @@ button { cursor: pointer; }
 .photo-prev.portrait { width: 66px; height: 88px; }
 .photo-prev.portrait svg { width: 30px; height: 30px; color: var(--sage); }
 .rf-thumb img { width: 36px; height: 48px; object-fit: cover; border-radius: 6px; border: 1px solid var(--line); }
+
+/* PIN unlock */
+.pin-lock {
+  position: fixed; inset: 0; z-index: 95; overflow-y: auto;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 24px;
+  background: radial-gradient(ellipse at 50% 30%, #FFF8EA, var(--parchment) 70%);
+}
+.pin-box { width: 100%; max-width: 320px; text-align: center; }
+.pin-logo { width: min(200px, 60%); display: block; margin: 0 auto 10px; }
+.pin-title { font-family: var(--serif-head); font-size: 28px; font-weight: 600; margin: 4px 0 2px; }
+.pin-sub { margin: 0 0 18px; color: var(--walnut-2); font-size: 14.5px; }
+.pin-dots { display: flex; justify-content: center; gap: 16px; margin-bottom: 8px; }
+.pin-dots i { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--forest); transition: background .1s; }
+.pin-dots i.on { background: var(--forest); }
+.pin-dots.shake { animation: pin-shake .35s; }
+@keyframes pin-shake { 25% { transform: translateX(-8px); } 50% { transform: translateX(8px); } 75% { transform: translateX(-4px); } }
+.pin-msg { min-height: 1.3em; margin: 0 0 12px; color: var(--berry); font-size: 14px; }
+.pin-keys { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+.pin-keys button {
+  height: 64px; border-radius: 50%; width: 64px; justify-self: center;
+  border: 1px solid var(--line); background: var(--card); font-family: var(--serif-head); font-size: 28px; font-weight: 600; color: var(--walnut);
+  box-shadow: 0 1px 0 rgba(62,47,31,.08);
+}
+.pin-keys button:active { background: var(--parchment-3); }
+.pin-keys button svg { width: 22px; height: 22px; }
+.pin-forgot { margin-top: 20px; }
+.pin-sheet .pin-logo { display: none; }
+.pin-sheet .pin-box { margin: 0 auto; padding-bottom: 8px; }
+.row-btns { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }

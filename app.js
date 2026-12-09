@@ -32,6 +32,11 @@ function load() {
 
 let state = load();
 
+// An old emailed link leaves "#error=...otp_expired" in the address. The sign-in library
+// treats that as a failed sign-in and clears the saved session, so it must be removed
+// before the library starts (it starts further down this file).
+tidyAuthError();
+
 // Automatic updates (see "Automatic updates" near the end of the file).
 const UPDATED_KEY = 'mtws-just-updated';
 let updateWaiting = false;
@@ -619,7 +624,7 @@ function batchForm(kind, existing, presetRecipeId) {
   let days = existing ? daysBetween(existing.start, existing.ready) : 42;
   if (!existing && presetRecipeId) {
     const r = state.recipes.find(x => x.id === presetRecipeId);
-    if (r) { b.name = r.name; if (r.infuseDays) days = r.infuseDays; }
+    if (r) { b.name = r.name; if (r.infuseDays) days = r.infuseDays; if (r.photo) b.photo = r.photo; }
   }
   const useWeeks = days % 7 === 0;
 
@@ -661,6 +666,8 @@ function batchForm(kind, existing, presetRecipeId) {
       const r = state.recipes.find(x => x.id === form.recipeId.value);
       if (!r) return;
       form.name.value = r.name;
+      // Use the recipe's photo, unless she already chose her own for this batch.
+      if (r.photo && !getPhoto.touched() && !(existing && existing.photo)) getPhoto.set(r.photo);
       if (r.infuseDays) {
         const w = r.infuseDays % 7 === 0;
         form.amount.value = w ? r.infuseDays / 7 : r.infuseDays;
@@ -1019,8 +1026,13 @@ function bindPhotoField(sheet, initial) {
     if (!file) return;
     try { photo = await cropPhoto(file); show(); } catch (err) { toast('Couldn\'t open that picture. Try a different one.'); }
   };
-  $('[data-photo-rm]', sheet).onclick = () => { photo = ''; show(); };
-  return () => photo;
+  $('[data-photo-rm]', sheet).onclick = () => { photo = ''; touched = true; show(); };
+  let touched = false; // she picked or removed a photo herself
+  $('[data-photo-in]', sheet).addEventListener('change', () => { touched = true; });
+  const get = () => photo;
+  get.set = p => { photo = p || ''; show(); };
+  get.touched = () => touched;
+  return get;
 }
 
 // Center-crops a picture to a small square JPEG so many recipes fit in phone storage.
@@ -1161,6 +1173,15 @@ function viewSettings() {
         </div>
         <p class="role-help"><b>Owner:</b> everything, plus managing people. <b>Editor:</b> everything except changing recipes. <b>Viewer:</b> can look, can't change.</p>
       </form>
+    </section>` : ''}
+    ${session && window.crypto?.subtle ? `<section class="group"><h2>Security</h2>
+      <div class="row"><div class="label">PIN unlock${pinRecord() ? ' · On' : ''}<small>${pinRecord()
+        ? 'Opening the app on this device asks for your PIN instead of your password.'
+        : 'Set a 4-digit PIN to open the app on this device without signing in.'}</small></div>
+        <div class="row-btns">
+          <button class="btn ghost" data-act="set-pin" style="min-height:40px">${pinRecord() ? 'Change' : 'Set PIN'}</button>
+          ${pinRecord() ? '<button class="btn danger" data-act="clear-pin" style="min-height:40px">Turn off</button>' : ''}
+        </div></div>
     </section>` : ''}
     <section class="group"><h2>Reminders</h2>
       ${toggle('notifications', 'Phone notifications', permNote)}
@@ -1370,6 +1391,125 @@ function applyLive(payload) {
   if (!document.activeElement?.matches('input, textarea, select')) render();
 }
 
+/* ---------- PIN unlock ---------- */
+
+// A PIN set on this device unlocks the app instead of typing the email and password.
+// The sign-in itself stays saved on the device; the PIN is stored only as a salted hash.
+const PIN_KEY = 'mtws-pin-v1';
+const PIN_LEN = 4;
+const LOCK_AFTER_MS = 5 * 60 * 1000; // lock again after 5 minutes in the background
+let pinTries = 0;
+
+function pinRecord() {
+  try {
+    const r = JSON.parse(localStorage.getItem(PIN_KEY));
+    return r && session && r.user === session.user.id ? r : null;
+  } catch (e) { return null; }
+}
+
+async function hashPin(pin, salt) {
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(pin), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: new TextEncoder().encode(salt), iterations: 150000, hash: 'SHA-256' }, key, 256);
+  return btoa(String.fromCharCode(...new Uint8Array(bits)));
+}
+
+// The keypad, used both for unlocking and for setting a PIN.
+function pinPadHTML(title, sub) {
+  return `<div class="pin-box">
+    <img class="pin-logo" src="icons/logo.png" alt="Mountain Trails Wellness Studio">
+    <h2 class="pin-title">${title}</h2>
+    <p class="pin-sub">${sub}</p>
+    <div class="pin-dots" aria-hidden="true">${'<i></i>'.repeat(PIN_LEN)}</div>
+    <p class="pin-msg" role="alert"></p>
+    <div class="pin-keys">
+      ${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => `<button type="button" data-k="${n}">${n}</button>`).join('')}
+      <span></span><button type="button" data-k="0">0</button>
+      <button type="button" data-k="back" aria-label="Delete">${ICONS.back}</button>
+    </div>
+  </div>`;
+}
+
+// Wires a keypad; calls onDone(pin) once PIN_LEN digits are in. Returns a reset(msg) helper.
+function bindPinPad(root, onDone) {
+  let entry = '';
+  const dots = () => $$('.pin-dots i', root).forEach((d, i) => d.classList.toggle('on', i < entry.length));
+  const press = k => {
+    if (k === 'back') entry = entry.slice(0, -1);
+    else if (entry.length < PIN_LEN) entry += k;
+    dots();
+    if (entry.length === PIN_LEN) { const pin = entry; setTimeout(() => onDone(pin), 120); }
+  };
+  root.addEventListener('click', e => { const b = e.target.closest('[data-k]'); if (b) press(b.dataset.k); });
+  const onKey = e => {
+    if (!root.isConnected) return document.removeEventListener('keydown', onKey);
+    if (/^\d$/.test(e.key)) press(e.key); else if (e.key === 'Backspace') press('back');
+  };
+  document.addEventListener('keydown', onKey);
+  return (msg = '', shake = false) => {
+    entry = ''; dots();
+    $('.pin-msg', root).textContent = msg;
+    if (shake) { const d = $('.pin-dots', root); d.classList.remove('shake'); void d.offsetWidth; d.classList.add('shake'); }
+  };
+}
+
+// Covers the app until the right PIN is entered.
+function showLock() {
+  const rec = pinRecord();
+  if (!rec || $('#pin-lock')) return;
+  const el = document.createElement('div');
+  el.id = 'pin-lock';
+  el.className = 'pin-lock';
+  el.setAttribute('role', 'dialog');
+  el.setAttribute('aria-modal', 'true');
+  const name = session?.user?.user_metadata?.name;
+  el.innerHTML = pinPadHTML(name ? `Welcome back, ${esc(name)}` : 'Welcome back', 'Enter your PIN') +
+    '<button class="linkbtn pin-forgot" type="button">Forgot PIN? Sign in with password</button>';
+  document.body.appendChild(el);
+  const reset = bindPinPad(el, async pin => {
+    if (await hashPin(pin, rec.salt) === rec.hash) { pinTries = 0; el.remove(); return; }
+    pinTries++;
+    if (pinTries >= 5) { pinTries = 0; el.remove(); forgetPinAndSignOut('Too many wrong PINs. Please sign in with your password.'); return; }
+    reset(`That PIN isn't right. ${5 - pinTries} ${5 - pinTries === 1 ? 'try' : 'tries'} left.`, true);
+  });
+  $('.pin-forgot', el).onclick = () => { el.remove(); forgetPinAndSignOut(); };
+}
+
+async function forgetPinAndSignOut(message = '') {
+  localStorage.removeItem(PIN_KEY);
+  stopLive();
+  await sb?.auth.signOut();
+  session = null;
+  showSignIn(message);
+}
+
+// Settings → Set / change PIN: enter it twice.
+function setPinFlow() {
+  openSheet(`<div class="sheet-head"><h2>${pinRecord() ? 'Change PIN' : 'Set a PIN'}</h2><button class="iconbtn" data-close aria-label="Close">${ICONS.close}</button></div>
+    <div class="pin-sheet">${pinPadHTML('Choose a 4-digit PIN', 'You\'ll use it to open the app on this device.')}</div>`, sheet => {
+    let first = null;
+    const reset = bindPinPad(sheet, async pin => {
+      if (!first) {
+        first = pin;
+        $('.pin-title', sheet).textContent = 'Enter it again';
+        $('.pin-sub', sheet).textContent = 'Just to make sure.';
+        reset();
+        return;
+      }
+      if (pin !== first) {
+        first = null;
+        $('.pin-title', sheet).textContent = 'Choose a 4-digit PIN';
+        $('.pin-sub', sheet).textContent = 'You\'ll use it to open the app on this device.';
+        reset('Those didn\'t match. Try again.', true);
+        return;
+      }
+      const salt = crypto.getRandomValues(new Uint32Array(4)).join('-');
+      localStorage.setItem(PIN_KEY, JSON.stringify({ user: session.user.id, salt, hash: await hashPin(pin, salt) }));
+      closeSheet(); render();
+      toast('PIN set. Use it to open the app on this device.');
+    });
+  });
+}
+
 /* ---------- Sign in ---------- */
 
 function showSignIn(message = '') {
@@ -1396,6 +1536,7 @@ function showSignIn(message = '') {
     const btn = form.querySelector('button[type=submit]');
     btn.disabled = true; btn.textContent = 'Signing in…';
     const { error } = await sb.auth.signInWithPassword({ email: form.email.value.trim(), password: form.password.value });
+    if (!error && !localStorage.getItem(PIN_KEY) && window.crypto?.subtle) setTimeout(() => toast('Tip: set a PIN in Settings → Security to skip signing in next time.', 7000), 2500);
     if (error) {
       btn.disabled = false; btn.textContent = 'Sign in';
       $('#signin-error').textContent = /invalid/i.test(error.message) ? 'That email or password isn\'t right.' : navigator.onLine ? error.message : 'You\'re offline. Connect to the internet to sign in.';
@@ -1437,6 +1578,7 @@ async function signOut() {
   localStorage.removeItem(STORE_KEY);
   localStorage.removeItem(SYNCED_KEY);
   localStorage.removeItem(MEMBER_KEY);
+  localStorage.removeItem(PIN_KEY);
   state = defaultState();
   session = null;
   member = null;
@@ -1723,6 +1865,8 @@ function bindView() {
     else if (act === 'sign-out') signOut();
     else if (act === 'sync-now') pullChanges().then(() => toast(syncText()));
     else if (act === 'refresh-app') refreshApp();
+    else if (act === 'set-pin') setPinFlow();
+    else if (act === 'clear-pin') { if (confirm('Turn off the PIN on this device?')) { localStorage.removeItem(PIN_KEY); render(); toast('PIN turned off.'); } }
   };
 
   v.onkeydown = e => {
@@ -1913,7 +2057,6 @@ function tidyAuthError() {
 }
 
 async function boot() {
-  tidyAuthError();
   if (sb) {
     const { data } = await sb.auth.getSession();
     session = data.session;
@@ -1925,8 +2068,10 @@ async function boot() {
       else if (event === 'SIGNED_IN' && !wasSignedIn) setTimeout(enterApp);
       else if (event === 'SIGNED_OUT' && wasSignedIn) setTimeout(() => showSignIn('You\'ve been signed out. Please sign in again.'));
     });
+    let updating = false;
+    try { updating = sessionStorage.getItem(UPDATED_KEY) === '1'; } catch (e) { /* ignore */ }
     showWelcome();
-    if (session) enterApp(); else showSignIn();
+    if (session) { enterApp(); if (!updating) showLock(); } else showSignIn();
   } else if (cfg.supabaseUrl && state.tinctures.concat(state.salves, state.inventory, state.recipes).length) {
     // The sign-in library couldn't load (offline, first open of the day): use what's on the phone.
     showWelcome();
@@ -1950,6 +2095,7 @@ let hiddenAt = 0;
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') { hiddenAt = Date.now(); return; }
   if (hiddenAt && Date.now() - hiddenAt > 60 * 1000 && !$('#sheet-root').firstChild) showWelcome();
+  if (hiddenAt && Date.now() - hiddenAt > LOCK_AFTER_MS && session) showLock();
 });
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible' || document.body.classList.contains('signed-out')) return;
