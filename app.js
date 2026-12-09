@@ -1481,7 +1481,7 @@ function viewTeas() {
   const teas = state.recipes.filter(r => r.type === 'tea').sort((a, b) => a.name.localeCompare(b.name));
   const pending = toFinishSection('tea');
   if (!teas.length && !pending) {
-    return head + emptyState('No tea blends yet', 'Add a blend with its herbs, ratios and brewing steps. When you mix a batch, log it, then bottle and label it.', 'add-tea', 'Add a tea blend');
+    return head + emptyState('No tea blends yet', 'Add a blend with its herbs, ratios and grams per pack. When you mix a batch, log it, then bottle and label it.', 'add-tea', 'Add a tea blend');
   }
   return head + (teas.length ? `<div class="list">${teas.map(recipeCard).join('')}</div>` : '') + pending;
 }
@@ -1495,9 +1495,10 @@ function viewRecipe() {
   let body = '';
   if (t === 'details') {
     body = `<div class="facts">
-        <div class="fact">${ICONS.clock}<div><small>${isTea || r.type === 'salve' ? 'Brew time' : 'Infuse time'}</small><b>${esc(r.type === 'salve' ? `${fmtQty(salveParts(r).brewHours)} hours` : (isTea && r.infuseText) || fmtDuration(r.infuseDays))}</b></div></div>
+        ${isTea ? `<div class="fact">${ICONS.tag}<div><small>Grams per pack</small><b>${r.packGrams !== '' && r.packGrams != null ? `${fmtQty(r.packGrams)} g` : 'Not set'}</b></div></div>`
+          : `<div class="fact">${ICONS.clock}<div><small>${r.type === 'salve' ? 'Brew time' : 'Infuse time'}</small><b>${esc(r.type === 'salve' ? `${fmtQty(salveParts(r).brewHours)} hours` : fmtDuration(r.infuseDays))}</b></div></div>`}
       </div>
-      ${r.steps.length ? `<h2 class="section-h">Steps</h2><ol class="steps">${r.steps.map(s => `<li><span>${esc(s)}</span></li>`).join('')}</ol>` : ''}`;
+      ${!isTea && r.steps.length ? `<h2 class="section-h">Steps</h2><ol class="steps">${r.steps.map(s => `<li><span>${esc(s)}</span></li>`).join('')}</ol>` : ''}`;
   } else if (t === 'ingredients' && r.type === 'salve' && (r.oils || r.herbs || r.wax || r.butters || r.misc)) {
     const sp = salveParts(r);
     const group = (title, list) => list.length ? `<h2 class="section-h">${title}</h2><ul class="ing">${list.map(i => `<li><span>${esc(i.name)}</span><span>${esc(fmtAmt(i.amount, i.unit))}</span></li>`).join('')}</ul>` : '';
@@ -1646,7 +1647,8 @@ function recipeForm(existing, presetType = 'tincture') {
         <div class="two"><input type="number" name="amount" min="0" value="${days ? (useWeeks ? days / 7 : days) : ''}" inputmode="numeric">
         <select name="unit"><option value="7" ${useWeeks ? 'selected' : ''}>weeks</option><option value="1" ${useWeeks ? '' : 'selected'}>days</option></select></div>
         <small>Used as the default countdown when you start a batch.</small></div>
-      <label class="field" id="brew-time" ${r.type === 'tea' ? '' : 'hidden'}><span>Brew time</span><input name="infuseText" value="${esc(r.infuseText)}" placeholder="${r.type === 'tea' ? 'e.g. 5 min at 200°F' : 'e.g. 4–6 weeks'}"></label>
+      <div class="field" id="pack-grams" ${r.type === 'tea' ? '' : 'hidden'}><span>Grams per pack</span>
+        <div class="two"><input type="number" name="packGrams" min="0" step="any" inputmode="decimal" placeholder="e.g. 30" value="${r.packGrams ?? ''}"><span class="unit-label">grams</span></div></div>
       ${(() => { const sp = salveParts(r); return `<div class="salve-only" ${r.type === 'salve' ? '' : 'hidden'}>
         <div class="field"><span>Carrier oils</span><div id="oils">${(sp.oils.length ? sp.oils : [{}]).map(i => qtyRow('oil', OIL_UNITS, i)).join('')}</div>
           <button type="button" class="btn ghost" data-add-q="oil">${ICONS.plus}Add oil</button></div>
@@ -1663,7 +1665,7 @@ function recipeForm(existing, presetType = 'tincture') {
       </div>`; })()}
       <div class="field" id="ings-field" ${r.type === 'salve' ? 'hidden' : ''}><span>Ingredients &amp; ratios</span><div id="ings">${(r.ingredients.length ? r.ingredients : [{ name: '', amount: '' }]).map(ingRow).join('')}</div>
         <button type="button" class="btn ghost" data-add-ing>${ICONS.plus}Add ingredient</button></div>
-      <label class="field"><span>Steps</span><textarea name="steps" rows="5" placeholder="One step per line">${esc(r.steps.join('\n'))}</textarea></label>
+      <label class="field" id="steps-field" ${r.type === 'tea' ? 'hidden' : ''}><span>Steps</span><textarea name="steps" rows="5" placeholder="One step per line">${esc(r.steps.join('\n'))}</textarea></label>
       <label class="field"><span>Notes</span><textarea name="notes" placeholder="Dosage, cautions, sourcing, label text…">${esc(r.notes)}</textarea></label>
       <datalist id="ing-names">${state.ingredients.map(i => `<option value="${esc(i.name)}"></option>`).join('')}</datalist>
       <button class="btn block" type="submit">${existing ? 'Save recipe' : 'Add recipe'}</button>
@@ -1676,7 +1678,8 @@ function recipeForm(existing, presetType = 'tincture') {
     form.type.addEventListener('change', () => {
       const tea = form.type.value === 'tea', salve = form.type.value === 'salve';
       $('#infuse-days', sheet).hidden = tea || salve;
-      $('#brew-time', sheet).hidden = !tea;
+      $('#pack-grams', sheet).hidden = !tea;
+      $('#steps-field', sheet).hidden = tea;
       $('#ings-field', sheet).hidden = salve;
       $('.salve-only', sheet).hidden = !salve;
     });
@@ -1725,7 +1728,8 @@ function recipeForm(existing, presetType = 'tincture') {
     const collect = () => ({
       name: form.name.value, type: form.type.value, description: form.description.value,
       infuseDays: form.type.value === 'tea' ? 0 : (Number(form.amount.value) || 0) * Number(form.unit.value),
-      infuseText: form.infuseText.value,
+      infuseText: base.infuseText || '',
+      packGrams: form.packGrams.value === '' ? '' : Number(form.packGrams.value),
       ingredients: $$('.ingrow', ings).map(row => ({ name: $('[data-ing=name]', row).value, amount: $('[data-ing=amount]', row).value })).filter(i => i.name || i.amount),
       steps: form.steps.value.split('\n'), notes: form.notes.value, photo,
       ...(form.type.value === 'salve' ? salveData() : {}),
@@ -1769,10 +1773,11 @@ function recipeForm(existing, presetType = 'tincture') {
         type: form.type.value,
         description: form.description.value.trim(),
         infuseDays: form.type.value === 'tea' ? 0 : (Number(form.amount.value) || 0) * Number(form.unit.value),
-        infuseText: form.type.value === 'tea' ? form.infuseText.value.trim() : '',
+        infuseText: base.infuseText || '',
+        packGrams: form.type.value === 'tea' ? form.packGrams.value === '' ? '' : Number(form.packGrams.value) : undefined,
         yield: base.yield || '',
         ingredients: $$('.ingrow', ings).map(row => ({ name: $('[data-ing=name]', row).value.trim(), amount: $('[data-ing=amount]', row).value.trim() })).filter(i => i.name),
-        steps: form.steps.value.split('\n').map(s => s.trim()).filter(Boolean),
+        steps: form.type.value === 'tea' ? (base.steps || []) : form.steps.value.split('\n').map(s => s.trim()).filter(Boolean),
         notes: form.notes.value.trim(),
         photo,
       };
