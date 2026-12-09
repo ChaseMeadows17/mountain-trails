@@ -621,7 +621,7 @@ function batchForm(kind, existing, presetRecipeId) {
   const k = KIND[kind];
   const recipes = state.recipes.filter(r => r.type === kind);
   const b = existing || { name: '', liquid: '', start: today(), notes: '', recipeId: presetRecipeId || '' };
-  let days = existing ? daysBetween(existing.start, existing.ready) : 42;
+  let days = existing ? daysBetween(existing.start, existing.ready) : kind === 'tincture' ? 56 : 42; // tinctures default to 8 weeks
   if (!existing && presetRecipeId) {
     const r = state.recipes.find(x => x.id === presetRecipeId);
     if (r) { b.name = r.name; if (r.infuseDays) days = r.infuseDays; if (r.photo) b.photo = r.photo; }
@@ -1054,7 +1054,7 @@ function squarePhoto(file, size = 360) {
 }
 
 function recipeForm(existing, presetType = 'tincture') {
-  const r = existing || { name: '', type: presetType, description: '', infuseDays: presetType === 'tea' ? 0 : 42, infuseText: '', yield: '', ingredients: [{ name: '', amount: '' }], steps: [], notes: '' };
+  const r = existing || { name: '', type: presetType, description: '', infuseDays: presetType === 'tea' ? 0 : presetType === 'tincture' ? 56 : 42, infuseText: '', yield: '', ingredients: [{ name: '', amount: '' }], steps: [], notes: '' };
   const days = r.infuseDays || 0;
   const useWeeks = days % 7 === 0;
   const ingRow = (i = { name: '', amount: '' }) => `<div class="ingrow"><input placeholder="Herb or ingredient" value="${esc(i.name)}" data-ing="name"><input placeholder="1 part" value="${esc(i.amount)}" data-ing="amount"><button type="button" class="iconbtn" data-rm aria-label="Remove">${ICONS.close}</button></div>`;
