@@ -2170,7 +2170,12 @@ function closeSheet() {
   if (wasShopList) render();
 }
 
-document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('#sheet-root').firstChild) requestCloseSheet(); });
+// Esc closes simple sheets only. Forms ignore it: on a Mac, Esc is also how you dismiss the
+// browser's autofill and spelling pop-ups, which used to close the form (or ask to discard it).
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape' || !$('#sheet-root').firstChild || $('#sheet-root form[data-guard]')) return;
+  requestCloseSheet();
+});
 
 /* ================= View bindings ================= */
 
