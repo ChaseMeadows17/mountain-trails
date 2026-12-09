@@ -958,3 +958,33 @@ button { cursor: pointer; }
 
 /* Anything marked hidden stays hidden, whatever its display style. */
 [hidden] { display: none !important; }
+
+/* Trending */
+.tr-total { margin: 4px 0 14px; font-size: 15px; color: var(--walnut-2); }
+.tr-total b { font-family: var(--serif-head); font-size: 26px; color: var(--walnut); margin-right: 2px; }
+.tr-grid { display: grid; gap: 14px; }
+.tr-side { display: grid; gap: 14px; align-content: start; }
+@media (min-width: 900px) { .tr-grid { grid-template-columns: 3fr 2fr; } }
+.tr-row { display: grid; grid-template-columns: auto 44px 1fr auto auto; gap: 10px; align-items: center; padding: 9px 0; border-top: 1px dotted var(--line); }
+.hc-sec + .tr-row { border-top: 0; }
+.tr-row:not(:has(.tr-rank)) { grid-template-columns: 44px 1fr auto auto; }
+.tr-rank { font-family: var(--serif-head); font-size: 18px; color: var(--walnut-2); width: 18px; text-align: center; }
+.tr-img { width: 44px; height: 44px; border-radius: 8px; overflow: hidden; background: var(--card); border: 1px solid var(--line); display: grid; place-items: center; color: var(--walnut-2); }
+.tr-img img { width: 100%; height: 100%; object-fit: cover; }
+.tr-img svg { width: 20px; height: 20px; }
+.tr-main { min-width: 0; }
+.tr-main b { display: block; font-family: var(--serif-head); font-size: 17.5px; font-weight: 600; line-height: 1.15; overflow-wrap: anywhere; }
+.tr-main small { display: block; font-size: 12.5px; color: var(--walnut-2); }
+.tr-so.soon { color: var(--berry); font-weight: 600; }
+.tr-spark { color: var(--sage); }
+.tr-num { display: grid; justify-items: end; line-height: 1.1; min-width: 46px; }
+.tr-num b { font-family: var(--serif-head); font-size: 22px; }
+.tr-num small { font-size: 11px; color: var(--walnut-2); }
+.chg { font-size: 11.5px; font-weight: 600; padding: 1px 6px; border-radius: 6px; margin-top: 2px; white-space: nowrap; }
+.chg.up { background: rgba(155,174,130,.3); color: var(--forest); }
+.chg.down { background: #F3DCD6; color: var(--berry); }
+.chg.flat { background: var(--amber-soft); color: var(--walnut); }
+.tr-more { margin-top: 8px; }
+.tr-foot { margin: 14px 2px 6px; font-size: 12.5px; color: var(--walnut-2); }
+@media (max-width: 420px) { .tr-spark { display: none; } .tr-row, .tr-row:not(:has(.tr-rank)) { grid-template-columns: auto 40px 1fr auto; } .tr-row:not(:has(.tr-rank)) { grid-template-columns: 40px 1fr auto; } .tr-img { width: 40px; height: 40px; } }
+.hc-trend { grid-column: 1 / -1; }

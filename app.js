@@ -97,6 +97,7 @@ function toast(msg, ms = 3800) {
 /* ================= Icons & art ================= */
 
 const ICONS = {
+  trend: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg>',
   leaf: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 20c0-9 6-15 15-15 0 9-6 15-15 15z"/><path d="M5 20 14 11"/><path d="M9 16h4M11 13v3"/></svg>',
   tag: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12V4a1 1 0 0 1 1-1h8l9 9-9 9z"/><circle cx="7.5" cy="7.5" r="1.5"/></svg>',
   tea: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10h13v4a6 6 0 0 1-6 6h-1a6 6 0 0 1-6-6z"/><path d="M17 11h1.5a2.5 2.5 0 0 1 0 5H16"/><path d="M8 7c0-1.5 1.5-2 1.5-3.5M12 7c0-1.5 1.5-2 1.5-3.5"/><path d="M3 21h16"/></svg>',
@@ -200,7 +201,7 @@ function inventoryArt(type) {
 
 const ui = {
   tab: 'home',
-  filters: { infusing: 'all', salves: 'all', inventory: 'all', recipes: 'all', todo: 'all' },
+  filters: { infusing: 'all', salves: 'all', inventory: 'all', recipes: 'all', todo: 'all', trend: '30' },
   search: { inventory: '', recipes: '' },
   recipeId: null,
   recipeTab: 'details',
@@ -225,6 +226,7 @@ function render() {
   else if (ui.tab === 'recipes') v.innerHTML = ui.recipeId ? viewRecipe() : viewRecipes();
   else if (ui.tab === 'teas') v.innerHTML = ui.recipeId ? viewRecipe() : viewTeas();
   else if (ui.tab === 'alerts') v.innerHTML = viewAlerts();
+  else if (ui.tab === 'trending') v.innerHTML = viewTrending();
   else v.innerHTML = viewSettings();
   bindView();
 }
@@ -371,6 +373,7 @@ function viewHomeCal() {
     </section>
 
     ${lowCard}
+    ${trendHomeCard('hc-trend')}
 
     <aside class="panel hc-quote" aria-label="Saying of the day">
       <p>${saying}</p>
@@ -503,6 +506,7 @@ function viewHome() {
       ${tile(finishedMonth, 'Made this month', 'inventory')}
     </div>
     ${lowStockCard('classic-low')}
+    ${trendHomeCard('classic-low')}
 
     <div class="home-grid">
     ${attention ? `<section class="panel att">
@@ -957,6 +961,136 @@ function recipeCard(r) {
   </button>`;
 }
 
+/* ---------- Trending (Shopify sales) ---------- */
+
+// Sales per product for 7 / 30 / 90 days, from shop_trending() (units, the period before, a daily
+// series, and the recent pace used for the sell-out estimate). Cached per period on this device.
+const TREND_KEY = 'mtws-trend-v1';
+let trend = (() => { try { return JSON.parse(localStorage.getItem(TREND_KEY)) || {}; } catch (e) { return {}; } })();
+let trendLoading = null;
+async function loadTrending(days) {
+  if (!sb || !session || !member) return;
+  if (trendLoading === days) return;
+  trendLoading = days;
+  try {
+    const { data, error } = await sb.rpc('shop_trending', { p_days: days, p_today: today() });
+    if (error) throw error;
+    trend[days] = { at: Date.now(), rows: data };
+    try { localStorage.setItem(TREND_KEY, JSON.stringify(trend)); } catch (e) { /* cache only */ }
+    if (ui.tab === 'trending' && !$('#sheet-root').firstChild) render();
+    else if (ui.tab === 'home' && !$('#sheet-root').firstChild) render();
+  } catch (e) { /* offline: keep what we had */ }
+  finally { trendLoading = null; }
+}
+const trendFresh = days => trend[days] && Date.now() - trend[days].at < 10 * 60 * 1000;
+
+// "Papa Hops (hops tincture to settle down)" → "Papa Hops"
+const shortTitle = t => String(t || '').replace(/\s*[([].*$/, '').trim() || t;
+
+// Days until it sells out at the recent pace, or null if it isn't selling.
+function sellOut(p, r) {
+  if (!r || !(r.per_day > 0)) return null;
+  if (p.available <= 0) return { soldOut: true };
+  const days = Math.round(p.available / r.per_day);
+  const when = new Date(); when.setDate(when.getDate() + days);
+  return { days, when };
+}
+function sellOutText(s) {
+  if (!s) return '';
+  if (s.soldOut) return 'Sold out';
+  if (s.days > 365) return 'Sells out: over a year';
+  const span = s.days < 14 ? (s.days <= 1 ? 'about a day' : `${s.days} days`) : `${Math.round(s.days / 7)} weeks`;
+  return `Sells out ~${s.when.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} (${span})`;
+}
+
+// Little line chart; 90 days are grouped by week so it isn't a comb.
+function sparkline(series, w = 84, h = 26) {
+  let pts = series || [];
+  if (pts.length > 45) { const wk = []; for (let i = 0; i < pts.length; i += 7) wk.push(pts.slice(i, i + 7).reduce((a, b) => a + b, 0)); pts = wk; }
+  if (pts.length < 2) return '';
+  const max = Math.max(1, ...pts);
+  const xy = pts.map((v, i) => `${(i / (pts.length - 1) * (w - 2) + 1).toFixed(1)},${(h - 2 - v / max * (h - 4)).toFixed(1)}`).join(' ');
+  return `<svg class="spark" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" aria-hidden="true"><polyline points="${xy}" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/></svg>`;
+}
+
+function changeBadge(r) {
+  if (!r.prev_units && r.units) return '<span class="chg up">New</span>';
+  if (!r.prev_units) return '';
+  const pct = Math.round((r.units - r.prev_units) / r.prev_units * 100);
+  if (Math.abs(pct) < 5) return '<span class="chg flat">steady</span>';
+  return `<span class="chg ${pct > 0 ? 'up' : 'down'}">${pct > 0 ? '↑' : '↓'} ${Math.abs(pct)}%</span>`;
+}
+
+// Sales rows joined to physical products she sells.
+function trendRows(days) {
+  const rows = trend[days]?.rows || [];
+  const byId = new Map(rows.map(r => [r.product_id, r]));
+  return shop.products.filter(p => p.physical !== false).map(p => ({ p, r: byId.get(p.product_id) || { units: 0, prev_units: 0, series: [], per_day: 0 } }));
+}
+
+function trendRow({ p, r }, rank) {
+  const img = p.image ? (() => { try { const u = new URL(p.image); u.searchParams.set('width', 120); return u.href; } catch (e) { return ''; } })() : '';
+  const so = sellOutText(sellOut(p, r));
+  return `<div class="tr-row">
+    ${rank ? `<span class="tr-rank">${rank}</span>` : ''}
+    <span class="tr-img">${img ? `<img src="${img}" alt="" loading="lazy">` : ICONS.tag}</span>
+    <span class="tr-main"><b>${esc(shortTitle(p.title))}</b>
+      <small>${p.available} in stock${so ? ` · <span class="tr-so ${/Sold out/.test(so) || sellOut(p, r)?.days < 21 ? 'soon' : ''}">${so}</span>` : ''}</small></span>
+    <span class="tr-spark">${sparkline(r.series)}</span>
+    <span class="tr-num"><b>${r.units}</b><small>sold</small>${changeBadge(r)}</span>
+  </div>`;
+}
+
+function viewTrending() {
+  const days = Number(ui.filters.trend) || 30;
+  if (!trendFresh(days)) setTimeout(() => loadTrending(days), 0);
+  const head = pageHead(`<span style="color:var(--forest)">${ICONS.trend}</span>`, 'Trending', 'What\'s selling in the shop, and when it might sell out.', null);
+  const status = shop.status || {};
+  const all = trendRows(days);
+  const selling = all.filter(x => x.r.units > 0).sort((a, b) => b.r.units - a.r.units || a.p.title.localeCompare(b.p.title));
+  if (!selling.length) {
+    const why = status.sales_error
+      ? (/approved order access/.test(status.sales_error)
+        ? 'Waiting for the Shopify store to approve order access for the app. Once it\'s approved, sales show up within the hour.'
+        : `Couldn't read sales from Shopify: ${esc(status.sales_error)}`)
+      : trend[days] ? `No sales in the last ${days} days.` : 'Loading sales…';
+    return head + chips('trend', [['7', '7 days'], ['30', '30 days'], ['90', '90 days']]) + `<div class="empty">${sprigArt('trend', 70, 70)}<h3>No sales to show yet</h3><p>${why}</p></div>`;
+  }
+  const total = selling.reduce((n, x) => n + x.r.units, 0);
+  const prevTotal = all.reduce((n, x) => n + x.r.prev_units, 0);
+  const heating = all.filter(x => x.r.units >= 3 && (x.r.prev_units === 0 || x.r.units >= x.r.prev_units * 1.25))
+    .sort((a, b) => (b.r.units - b.r.prev_units) - (a.r.units - a.r.prev_units)).slice(0, 5);
+  const slowing = all.filter(x => x.r.prev_units >= 3 && x.r.units <= x.r.prev_units * 0.6)
+    .sort((a, b) => (a.r.units - a.r.prev_units) - (b.r.units - b.r.prev_units)).slice(0, 5);
+  const showAll = ui.trendAll;
+  const top = showAll ? selling : selling.slice(0, 10);
+  const totalChange = prevTotal ? Math.round((total - prevTotal) / prevTotal * 100) : null;
+  return head + chips('trend', [['7', '7 days'], ['30', '30 days'], ['90', '90 days']]) + `
+    <p class="tr-total"><b>${total}</b> sold in the last ${days} days${totalChange !== null ? ` · <span class="chg ${totalChange >= 0 ? 'up' : 'down'}">${totalChange >= 0 ? '↑' : '↓'} ${Math.abs(totalChange)}%</span> vs the ${days} days before` : ''}</p>
+    <div class="tr-grid">
+      <section class="panel tr-top"><div class="hc-sec"><h2>Top sellers</h2></div>
+        ${top.map((x, i) => trendRow(x, i + 1)).join('')}
+        ${selling.length > 10 ? `<button class="linkbtn tr-more" data-act="trend-all">${showAll ? 'Show top 10' : `Show all ${selling.length}`}</button>` : ''}
+      </section>
+      <div class="tr-side">
+        ${heating.length ? `<section class="panel"><div class="hc-sec"><h2>Heating up</h2></div>${heating.map(x => trendRow(x)).join('')}</section>` : ''}
+        ${slowing.length ? `<section class="panel"><div class="hc-sec"><h2>Slowing down</h2></div>${slowing.map(x => trendRow(x)).join('')}</section>` : ''}
+      </div>
+    </div>
+    <p class="tr-foot">Sell-out dates use the last 30 days' pace (or 90, for slower sellers). Refunds and cancelled orders don't count. Updated hourly.</p>`;
+}
+
+// Home: a small "Best sellers" card linking to the Trending page (only once there are sales).
+function trendHomeCard(cls = '') {
+  if (!trendFresh(30)) setTimeout(() => loadTrending(30), 0);
+  const top = trendRows(30).filter(x => x.r.units > 0).sort((a, b) => b.r.units - a.r.units).slice(0, 3);
+  if (!top.length) return '';
+  return `<section class="panel tr-home ${cls}">
+    <div class="hc-sec"><h2>Best sellers · 30 days</h2><button class="linkbtn" data-go="trending">See trends</button></div>
+    ${top.map((x, i) => trendRow(x, i + 1)).join('')}
+  </section>`;
+}
+
 /* ---------- Stock alerts ---------- */
 
 // One row per linked product: its Shopify stock, the number that triggers an alert, and
@@ -1319,6 +1453,8 @@ function viewSettings() {
           ? `Last sync had a problem: ${esc(shop.status.last_error.slice(0, 140))}`
           : shop.status?.last_ok ? `${shop.status.products} products · synced ${timeAgo(shop.status.last_ok)}. Updates every hour.` : 'Updates every hour.'}</small></div>
         ${canEdit('tinctures') ? '<button class="btn ghost" data-act="shop-sync" style="min-height:40px">Sync now</button>' : ''}</div>
+      <div class="row"><div class="label">Sales<small>${shop.status?.sales_error ? esc(shop.status.sales_error) : shop.status?.sales_ok ? `Order totals synced ${timeAgo(shop.status.sales_ok)}. Product, quantity and date only.` : 'Not synced yet.'}</small></div>
+        <button class="btn ghost" data-go="trending" style="min-height:40px">Trending</button></div>
       <div class="row"><div class="label">Stock alerts<small>How low each product can get before it shows on Home.</small></div>
         <button class="btn ghost" data-go="alerts" style="min-height:40px">Open</button></div>
       <div class="row"><div class="label">Products &amp; links<small>${shop.products.filter(p => p.match_name && !p.ignored).length} products linked to tinctures. Linked products alert you when they run low and nothing is brewing.</small></div>
@@ -1488,9 +1624,9 @@ async function loadShop() {
   if (!sb || !session || !member) return;
   try {
     const [p, s] = await Promise.all([
-      sb.from('shop_products').select('product_id,title,status,available,variants,match_name,low_at,ignored,image')
+      sb.from('shop_products').select('product_id,title,status,available,variants,match_name,low_at,ignored,image,physical')
         .eq('studio_id', member.studioId).order('title').limit(2000),
-      sb.from('shop_sync_status').select('last_ok,last_error,products').eq('studio_id', member.studioId).limit(1),
+      sb.from('shop_sync_status').select('last_ok,last_error,products,sales_ok,sales_error').eq('studio_id', member.studioId).limit(1),
     ]);
     if (p.error) throw p.error;
     const next = { products: p.data, status: s.data?.[0] || null };
@@ -2265,6 +2401,7 @@ function bindView() {
     }
     else if (act === 'shop-links') shopLinksSheet();
     else if (act === 'shop-sync') syncShopNow();
+    else if (act === 'trend-all') { ui.trendAll = !ui.trendAll; render(); }
     else if (act === 'alert-all') {
       const n = Math.max(0, Math.min(9999, Math.round(Number($('#alert-all').value) || 0)));
       const linked = shop.products.filter(p => p.match_name && !p.ignored);
