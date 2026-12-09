@@ -13,6 +13,7 @@ function defaultState() {
     salves: [],
     inventory: [],
     recipes: [],
+    ingredients: [],
     settings: { notifications: false, shakeReminders: false },
     shaken: {},            // batch id -> date last shaken
     lastShakeNotice: null,
@@ -59,6 +60,15 @@ function addDays(s, n) { const d = parseDate(s); d.setDate(d.getDate() + n); ret
 const daysBetween = (a, b) => Math.round((parseDate(b) - parseDate(a)) / 86400000);
 const fmtDate = s => s ? parseDate(s).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : '—';
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+const fmtTime = d => new Date(d).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+// "2:15 PM", "tomorrow 2:15 AM", or "Dec 12, 2:15 PM"
+function fmtWhen(d) {
+  const day = iso(new Date(d));
+  if (day === today()) return fmtTime(d);
+  if (day === addDays(today(), 1)) return `tomorrow ${fmtTime(d)}`;
+  if (day === addDays(today(), -1)) return `yesterday ${fmtTime(d)}`;
+  return `${new Date(d).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}, ${fmtTime(d)}`;
+}
 
 function fmtDuration(days) {
   if (!days) return '—';
@@ -66,7 +76,13 @@ function fmtDuration(days) {
   return plural(days, 'day');
 }
 
+// Salves are hot-brewed for hours: brewStart/brewEnd are exact times (ISO). Tinctures use days.
 function batchInfo(b) {
+  if (b.brewEnd) {
+    const start = new Date(b.brewStart).getTime(), end = new Date(b.brewEnd).getTime(), now = Date.now();
+    const pct = Math.min(100, Math.max(0, Math.round((now - start) / Math.max(1, end - start) * 100)));
+    return { total: 0, left: daysBetween(today(), b.ready), pct, ready: now >= end, msLeft: end - now, brew: true };
+  }
   const total = Math.max(1, daysBetween(b.start, b.ready));
   const left = daysBetween(today(), b.ready);
   const pct = Math.min(100, Math.max(0, Math.round((total - left) / total * 100)));
@@ -75,6 +91,11 @@ function batchInfo(b) {
 }
 
 function leftText(info) {
+  if (info.brew) {
+    if (info.ready) return 'Time to add the beeswax';
+    const mins = Math.max(1, Math.ceil(info.msLeft / 60000));
+    return mins < 60 ? `${mins} min left` : `${Math.floor(mins / 60)}h ${pad(mins % 60)}m left`;
+  }
   if (info.left < 0) return `Ready ${plural(-info.left, 'day')} ago`;
   if (info.left === 0) return 'Ready today';
   return `${plural(info.left, 'day')} left`;
@@ -201,8 +222,8 @@ function inventoryArt(type) {
 
 const ui = {
   tab: 'home',
-  filters: { infusing: 'all', salves: 'all', inventory: 'all', recipes: 'all', todo: 'all', trend: '30' },
-  search: { inventory: '', recipes: '' },
+  filters: { infusing: 'all', salves: 'all', inventory: 'all', recipes: 'all', todo: 'all', trend: '30', ing: 'all' },
+  search: { inventory: '', recipes: '', ing: '' },
   recipeId: null,
   recipeTab: 'details',
 };
@@ -227,13 +248,14 @@ function render() {
   else if (ui.tab === 'teas') v.innerHTML = ui.recipeId ? viewRecipe() : viewTeas();
   else if (ui.tab === 'alerts') v.innerHTML = viewAlerts();
   else if (ui.tab === 'trending') v.innerHTML = viewTrending();
+  else if (ui.tab === 'ingredients') v.innerHTML = viewIngredients();
   else v.innerHTML = viewSettings();
   bindView();
 }
 
 // Which collection an "add" button writes to, so it can be hidden for people who can't.
 function actAllowed(act) {
-  const coll = { 'add-item': 'inventory', 'add-recipe': 'recipes', 'add-tea': 'recipes', 'add-batch': ui.tab === 'salves' ? 'salves' : 'tinctures' }[act];
+  const coll = { 'add-item': 'inventory', 'add-ingredient': 'ingredients', 'add-recipe': 'recipes', 'add-tea': 'recipes', 'add-batch': ui.tab === 'salves' ? 'salves' : 'tinctures' }[act];
   return !coll || canEdit(coll);
 }
 
@@ -325,8 +347,8 @@ function viewHomeCal() {
 
   // Today: only what actually needs doing.
   const todo = [
-    ...ready.map(x => [ICONS.jar, x.kind === 'tincture' ? `${x.b.name} is ready to strain` : `${x.b.name} oil is ready to make`, `data-open-batch="${x.b.id}" data-kind="${x.kind}"`]),
-    toBottle.length ? [ICONS.bottle, `Bottle ${toBottle.length} ${batchWord(toBottle.length)}`, goAttrs(tabFor(toBottle), 'finish')] : null,
+    ...ready.map(x => [ICONS.jar, x.kind === 'tincture' ? `${x.b.name} is ready to strain` : x.b.brewEnd ? `${x.b.name} is done brewing` : `${x.b.name} oil is ready to make`, `data-open-batch="${x.b.id}" data-kind="${x.kind}"`]),
+    toBottle.length ? [ICONS.bottle, `${toBottle.every(i => i.type === 'salve') ? 'Tin' : 'Bottle'} ${toBottle.length} ${batchWord(toBottle.length)}`, goAttrs(tabFor(toBottle), 'finish')] : null,
     toLabel.length ? [ICONS.tag, `Label ${toLabel.length} ${batchWord(toLabel.length)}`, goAttrs(tabFor(toLabel), 'finish')] : null,
     shakeNeed ? [ICONS.bottle, `Shake ${plural(shakeNeed, 'jar')}`, 'data-go="infusing"'] : null,
   ].filter(Boolean);
@@ -540,11 +562,15 @@ function viewHome() {
 
 const KIND = {
   tincture: { list: 'tinctures', filterKey: 'infusing', liquid: 'Menstruum', liquidHint: 'e.g. 80 proof vodka', infusingLabel: 'Infusing', readyLabel: 'Ready to strain', finishBtn: 'Strain & bottle', started: 'Started' },
-  salve: { list: 'salves', filterKey: 'salves', liquid: 'Carrier oil', liquidHint: 'e.g. olive oil', infusingLabel: 'Infusing Oil', readyLabel: 'Ready to make', finishBtn: 'Make salve', started: 'Oil started' },
+  salve: { list: 'salves', filterKey: 'salves', liquid: 'Carrier oil', liquidHint: 'e.g. olive oil', infusingLabel: 'Brewing', readyLabel: 'Done brewing', finishBtn: 'Finish salve', started: 'Oil started' },
 };
 
+// Tinctures list A–Z by default (Settings-free switch on the Tinctures tab); salves by soonest.
 function sortedBatches(kind) {
-  return [...state[KIND[kind].list]].sort((a, b) => a.ready.localeCompare(b.ready));
+  const az = kind === 'tincture' && (state.settings.tinctureSort || 'az') === 'az';
+  return [...state[KIND[kind].list]].sort((a, b) => az
+    ? a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || a.ready.localeCompare(b.ready)
+    : (a.brewEnd || a.ready).localeCompare(b.brewEnd || b.ready));
 }
 
 function viewBatches(kind) {
@@ -567,7 +593,7 @@ function viewBatches(kind) {
   if (!all.length && !pending.length) {
     return head + (kind === 'tincture'
       ? emptyState('No jars infusing yet', 'Add a tincture when you set a jar on the shelf. You\'ll see a countdown, and a reminder a week before it\'s ready.', 'add-batch', 'Start a tincture')
-      : emptyState('No salves in progress', 'Start a batch when you set your herbs infusing in oil. When the oil is ready, make the salve and it moves to Finished.', 'add-batch', 'Start a salve'));
+      : emptyState('No salves brewing', 'Tap Brew when the herbs go into the oil: a timer starts right away. When it\'s done, add the beeswax and pour, then check off Tinned and Labeled.', 'add-batch', 'Brew a salve'));
   }
 
   let shakeNote = '';
@@ -581,7 +607,10 @@ function viewBatches(kind) {
 
   return head +
     chips(k.filterKey, [['all', `All (${all.length + pending.length})`], ['infusing', `${k.infusingLabel} (${all.length - readyCount})`], ['ready', `Ready (${readyCount})`],
-      ...(pending.length ? [['finish', `To bottle &amp; label (${pending.length})`]] : [])]) +
+      ...(pending.length ? [['finish', `${kind === 'salve' ? 'To tin' : 'To bottle'} &amp; label (${pending.length})`]] : [])]) +
+    (kind === 'tincture' && all.length > 1 && f !== 'finish' ? `<div class="sortrow"><span>Sort</span>
+      <button class="chip sm" data-act="tsort" data-val="az" aria-pressed="${(state.settings.tinctureSort || 'az') === 'az'}">A–Z</button>
+      <button class="chip sm" data-act="tsort" data-val="ready" aria-pressed="${state.settings.tinctureSort === 'ready'}">Soonest ready</button></div>` : '') +
     shakeNote + (cards ? `<div class="list">${cards}</div>` : '') +
     (f === 'all' || f === 'finish' ? toFinishSection(kind) : '');
 }
@@ -605,9 +634,9 @@ function batchCard(kind, b) {
       <h3>${esc(b.name)}</h3>
       ${batchSize(b) ? `<span class="tag size-tag">${batchSize(b)}</span>` : ''}
       ${kind === 'tincture' && stockFor(b.name) ? `<span class="tag shop-tag ${stockFor(b.name).low ? 'low' : ''}">${stockFor(b.name).available} in shop</span>` : ''}
-      <p class="meta">${k.started} ${fmtDate(b.start)}<br>Ready ${fmtDate(b.ready)}</p>
-      <div class="progress"><div class="bar ${barCls}"><i style="width:${info.pct}%"></i></div><span class="pct">${info.pct}%</span></div>
-      <div class="left">${leftText(info)}</div>
+      <p class="meta">${info.brew ? `Brewing since ${fmtWhen(b.brewStart)}<br>Done ${fmtWhen(b.brewEnd)}` : `${k.started} ${fmtDate(b.start)}<br>Ready ${fmtDate(b.ready)}`}</p>
+      <div class="progress"><div class="bar ${barCls}"><i style="width:${info.pct}%" ${info.brew ? `data-brew-bar="${b.id}"` : ''}></i></div><span class="pct" ${info.brew ? `data-brew-pct="${b.id}"` : ''}>${info.pct}%</span></div>
+      <div class="left" ${info.brew ? `data-brew-left="${b.id}"` : ''}>${leftText(info)}</div>
     </div>
     <span class="chev">${ICONS.chev}</span>
     ${badge || shake ? `<div class="wide">${badge} ${shake}</div>` : ''}
@@ -630,6 +659,7 @@ const totalGallons = list => list.reduce((n, b) => n + (b.batchAmount || 0) * (T
 function findBatch(kind, id) { return state[KIND[kind].list].find(b => b.id === id); }
 
 function batchForm(kind, existing, presetRecipeId, presetName) {
+  if (kind === 'salve' && (!existing || existing.brewStart)) return salveBrewForm(existing, presetRecipeId, presetName);
   const k = KIND[kind];
   const recipes = state.recipes.filter(r => r.type === kind);
   const b = existing || { name: presetName || '', liquid: '', start: today(), notes: '', recipeId: presetRecipeId || '' };
@@ -717,6 +747,85 @@ function batchForm(kind, existing, presetRecipeId, presetName) {
   });
 }
 
+// New salve batch = "Brew": the timer starts the moment she saves it.
+function salveBrewForm(existing, presetRecipeId, presetName) {
+  const recipes = state.recipes.filter(r => r.type === 'salve');
+  const b = existing || { name: presetName || '', notes: '', recipeId: presetRecipeId || '' };
+  let hours = existing?.brewHours || 9;
+  if (!existing && presetRecipeId) {
+    const r = state.recipes.find(x => x.id === presetRecipeId);
+    if (r) { b.name = r.name; hours = r.brewHours || 9; if (r.photo) b.photo = r.photo; }
+  }
+  openSheet(`
+    <div class="sheet-head"><h2>${existing ? 'Edit salve batch' : 'Brew a salve'}</h2>
+      <button class="iconbtn" data-close aria-label="Close">${ICONS.close}</button></div>
+    <form id="bf" data-guard="Discard this batch? What you've typed will be lost.">
+      ${recipes.length ? `<label class="field"><span>From recipe (optional)</span>
+        <select name="recipeId"><option value="">— None —</option>
+        ${recipes.map(r => `<option value="${r.id}" ${r.id === b.recipeId ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></label>` : ''}
+      <label class="field"><span>Name</span><input name="name" required value="${esc(b.name)}" placeholder="e.g. Calendula Salve"></label>
+      <div id="salve-recipe"></div>
+      ${photoFieldHTML(b.photo)}
+      <div class="field"><span>Brew time</span>
+        <div class="two"><input type="number" name="hours" min="0.25" max="72" step="any" required inputmode="decimal" value="${hours}"><span class="unit-label">hours</span></div></div>
+      <div class="calc" id="calc"></div>
+      <label class="field"><span>Notes</span><textarea name="notes" placeholder="Anything to remember about this batch…">${esc(b.notes)}</textarea></label>
+      <button class="btn block" type="submit" id="brew-go"></button>
+    </form>`, sheet => {
+    const form = $('#bf', sheet);
+    const getPhoto = bindPhotoField(sheet, b.photo);
+    const start = existing ? new Date(existing.brewStart) : null;
+    const showRecipe = () => {
+      const r = state.recipes.find(x => x.id === form.recipeId?.value);
+      $('#salve-recipe', sheet).innerHTML = r ? salveRecipeSummary(r) : '';
+    };
+    const calc = () => {
+      const h = Number(form.hours.value);
+      const end = new Date((start || new Date()).getTime() + h * 36e5);
+      $('#calc', sheet).textContent = h > 0 ? `Done ${existing ? '' : 'about '}${fmtWhen(end)}` : '';
+      $('#brew-go', sheet).textContent = existing ? 'Save changes' : `Brew · start the ${h > 0 ? fmtQty(h) + '-hour ' : ''}timer`;
+    };
+    form.addEventListener('input', calc);
+    form.recipeId?.addEventListener('change', () => {
+      const r = state.recipes.find(x => x.id === form.recipeId.value);
+      if (r) {
+        form.name.value = r.name;
+        if (r.photo && !getPhoto.touched() && !(existing && existing.photo)) getPhoto.set(r.photo);
+        if (!existing) form.hours.value = r.brewHours || 9;
+      }
+      showRecipe(); calc();
+    });
+    showRecipe(); calc();
+    form.addEventListener('submit', e => {
+      e.preventDefault();
+      const h = Number(form.hours.value) || 9;
+      const begin = start || new Date();
+      const end = new Date(begin.getTime() + h * 36e5);
+      const data = {
+        name: form.name.value.trim(), notes: form.notes.value.trim(),
+        recipeId: form.recipeId ? form.recipeId.value : '', photo: getPhoto(),
+        brewHours: h, brewStart: begin.toISOString(), brewEnd: end.toISOString(),
+        start: iso(begin), ready: iso(end), liquid: '',
+      };
+      if (existing) {
+        if (existing.brewEnd !== data.brewEnd) existing.notifiedReady = false;
+        Object.assign(existing, data);
+      } else {
+        state.salves.push({ id: uid(), ...data, notifiedReady: false });
+      }
+      save(); closeSheet(); render(); checkReminders();
+      toast(existing ? 'Saved' : `${data.name} is brewing. Done ${fmtWhen(end)}.`);
+    });
+  });
+}
+
+// "Olive oil 2 cups · Beeswax 2 oz · Calendula 1 part" box for the brew / finish forms.
+function salveRecipeSummary(r) {
+  const sp = salveParts(r);
+  const line = (label, list) => list.length ? `<div><small>${label}</small> ${list.map(x => `${esc(x.name)}${x.amount !== '' && x.amount != null ? ` <b>${fmtAmt(x.amount, x.unit)}</b>` : ''}`).join(' · ')}</div>` : '';
+  return `<div class="salve-sum">${line('Oils', sp.oils)}${sp.wax.amount !== '' && sp.wax.amount != null ? `<div><small>Beeswax</small> <b>${fmtAmt(sp.wax.amount, sp.wax.unit)}</b></div>` : ''}${line('Herbs', sp.herbs)}</div>`;
+}
+
 function batchDetail(kind, id) {
   const k = KIND[kind];
   const b = findBatch(kind, id);
@@ -728,19 +837,22 @@ function batchDetail(kind, id) {
     <div class="detail-bottle">
       ${picFor(b, 800) ? `<img class="detail-photo" src="${picFor(b, 800)}" alt="">` : kind === 'tincture' ? bottleArt(info.pct) : tinArt()}
       <div>
-        <div class="big-left">${leftText(info)}</div>
-        <div class="progress"><div class="bar ${info.ready ? 'ready' : ''}"><i style="width:${info.pct}%"></i></div><span class="pct">${info.pct}%</span></div>
+        <div class="big-left" ${info.brew ? `data-brew-left="${b.id}"` : ''}>${leftText(info)}</div>
+        <div class="progress"><div class="bar ${info.ready ? 'ready' : ''}"><i style="width:${info.pct}%" ${info.brew ? `data-brew-bar="${b.id}"` : ''}></i></div><span class="pct" ${info.brew ? `data-brew-pct="${b.id}"` : ''}>${info.pct}%</span></div>
         ${info.ready ? `<span class="badge ready">${ICONS.jar}${k.readyLabel}</span>` : ''}
       </div>
     </div>
     <dl class="kv">
-      <dt>${k.started}</dt><dd>${fmtDate(b.start)}</dd>
+      ${info.brew ? `<dt>Brew started</dt><dd>${fmtWhen(b.brewStart)}</dd>
+      <dt>Done</dt><dd>${fmtWhen(b.brewEnd)}</dd>
+      <dt>Brew time</dt><dd>${fmtQty(b.brewHours || 9)} hours</dd>` : `<dt>${k.started}</dt><dd>${fmtDate(b.start)}</dd>
       <dt>Ready</dt><dd>${fmtDate(b.ready)}</dd>
-      <dt>Steep time</dt><dd>${fmtDuration(info.total)}</dd>
+      <dt>Steep time</dt><dd>${fmtDuration(info.total)}</dd>`}
       ${kind === 'tincture' ? `<dt>Batch size</dt><dd>${batchSize(b) || (canEdit(k.list) ? '<button class="linkbtn" data-add-size>Add batch size</button>' : 'Not set')}</dd>` : ''}
       ${b.liquid && kind !== 'tincture' ? `<dt>${k.liquid}</dt><dd>${esc(b.liquid)}</dd>` : ''}
       ${recipe ? `<dt>Recipe</dt><dd>${esc(recipe.name)}</dd>` : ''}
     </dl>
+    ${kind === 'salve' && recipe ? salveRecipeSummary(recipe) : ''}
     ${b.notes ? `<div class="note-box">${esc(b.notes)}</div>` : ''}
     ${canEdit(k.list) ? `<button class="btn block ${info.ready ? '' : 'ghost'}" data-finish style="margin-top:14px">${ICONS.jar}${k.finishBtn}</button>
     <div class="btnrow">
@@ -764,6 +876,7 @@ function batchDetail(kind, id) {
 // Strain a tincture / pour a salve: the batch leaves the tracker and is logged as finished.
 /* ---------- Bottled / Labeled checks on finished batches ---------- */
 
+const bottledWord = type => type === 'salve' ? 'Tinned' : 'Bottled';
 const shortDate = d => parseDate(d).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 const needsBottling = i => !i.bottled;
 const needsLabel = i => !!i.bottled && !i.labeled; // labels go on once it's bottled
@@ -790,15 +903,15 @@ function finishedCard(i) {
 function toFinishSection(type) {
   const list = stillToFinish(type);
   if (!list.length) return '';
-  return `<h2 class="section-h to-finish-h">Bottling &amp; labeling <span class="count">${list.length}</span></h2>
-    <p class="fineprint to-finish-note">Check off <b>Bottled</b> and <b>Labeled</b>. Once both are done, it moves to Finished.</p>
+  return `<h2 class="section-h to-finish-h">${type === 'salve' ? 'Tinning' : 'Bottling'} &amp; labeling <span class="count">${list.length}</span></h2>
+    <p class="fineprint to-finish-note">Check off <b>${bottledWord(type)}</b> and <b>Labeled</b>. Once both are done, it moves to Finished.</p>
     <div class="list">${list.map(finishedCard).join('')}</div>`;
 }
 
 // The two checkboxes used in the finish/add/edit forms.
-function checkFields(i = {}) {
+function checkFields(i = {}, type = i.type) {
   return `<div class="field"><span>Progress</span><div class="checkrow">
-    <label class="check"><input type="checkbox" name="bottled" ${i.bottled ? 'checked' : ''}> Bottled</label>
+    <label class="check"><input type="checkbox" name="bottled" ${i.bottled ? 'checked' : ''}> ${bottledWord(type)}</label>
     <label class="check"><input type="checkbox" name="labeled" ${i.labeled ? 'checked' : ''}> Labeled</label>
   </div></div>`;
 }
@@ -812,14 +925,15 @@ function checkChips(i) {
     return `<button class="check-chip ${d ? 'done' : ''}" data-check="${field}" data-id="${i.id}" aria-pressed="${!!d}" ${canEdit('inventory') ? '' : 'disabled'}>
       ${d ? `✓ ${label} <small>${shortDate(d)}</small>` : `○ ${label}`}</button>`;
   };
-  return `<div class="wide checks">${chip('bottled', 'Bottled')}${chip('labeled', 'Labeled')}</div>`;
+  return `<div class="wide checks">${chip('bottled', bottledWord(i.type))}${chip('labeled', 'Labeled')}</div>`;
 }
 
 function finishForm(kind, b) {
   const isT = kind === 'tincture';
   openSheet(`
-    <div class="sheet-head"><h2>${isT ? 'Strain & bottle' : 'Make salve'}</h2><button class="iconbtn" data-close aria-label="Close">${ICONS.close}</button></div>
-    <p class="fineprint" style="text-align:left;margin:0 0 12px"><b>${esc(b.name)}</b> stays in this tab until it's bottled and labeled, then moves to Finished.</p>
+    <div class="sheet-head"><h2>${isT ? 'Strain & bottle' : 'Finish salve'}</h2><button class="iconbtn" data-close aria-label="Close">${ICONS.close}</button></div>
+    ${!isT && state.recipes.find(r => r.id === b.recipeId) ? `<p class="fineprint" style="text-align:left;margin:0 0 6px">Add the beeswax and pour:</p>${salveRecipeSummary(state.recipes.find(r => r.id === b.recipeId))}` : ''}
+    <p class="fineprint" style="text-align:left;margin:0 0 12px"><b>${esc(b.name)}</b> stays in this tab until it's ${isT ? 'bottled' : 'tinned'} and labeled, then moves to Finished.</p>
     <form id="ff">
       <label class="field"><span>Name</span><input name="name" required value="${esc(b.name)}"></label>
       <div class="two">
@@ -827,7 +941,7 @@ function finishForm(kind, b) {
         <label class="field"><span>Size</span><input name="size" placeholder="${isT ? 'e.g. 2 oz bottles' : 'e.g. 2 oz tins'}"></label>
       </div>
       <label class="field"><span>${isT ? 'Strained on' : 'Poured on'}</span><input type="date" name="date" required value="${today()}"></label>
-      ${checkFields()}
+      ${checkFields({}, kind)}
       <button class="btn block" type="submit">Mark as finished</button>
     </form>`, sheet => {
     $('#ff', sheet).addEventListener('submit', e => {
@@ -845,12 +959,43 @@ function finishForm(kind, b) {
       delete state.shaken[b.id];
       save(); closeSheet(); render();
       const done = f.bottled.checked && f.labeled.checked;
-      toast(done ? `${f.name.value.trim()} moved to Finished` : `${f.name.value.trim()} strained. Bottle and label it below to finish.`);
+      toast(done ? `${f.name.value.trim()} moved to Finished` : isT ? `${f.name.value.trim()} strained. Bottle and label it below to finish.` : `${f.name.value.trim()} poured. Tin and label it below to finish.`);
     });
   });
 }
 
 /* ================= Finished ================= */
+
+const OIL_UNITS = [['cups', 'cups'], ['oz', 'oz'], ['g', 'grams']];
+const WAX_UNITS = [['oz', 'oz'], ['g', 'grams']];
+const HERB_UNITS = [['parts', 'parts'], ['g', 'grams']];
+// 2, 'cups' -> "2 cups"; 1, 'parts' -> "1 part"; 28, 'g' -> "28 g"
+function fmtAmt(a, unit) {
+  if (a === '' || a == null) return '';
+  const n = Number(a), one = n === 1;
+  const u = unit === 'g' ? 'g' : unit === 'parts' ? (one ? 'part' : 'parts') : unit === 'cups' ? (one ? 'cup' : 'cups') : unit || '';
+  return `${fmtQty(n)} ${u}`.trim();
+}
+// A salve recipe's oils / beeswax / herbs. Older salve recipes kept one ingredient list: sort it.
+function salveParts(r) {
+  if (r.oils || r.herbs || r.wax) return { oils: r.oils || [], wax: r.wax || { amount: '', unit: 'oz' }, herbs: r.herbs || [], brewHours: r.brewHours || 9 };
+  const oils = [], herbs = [];
+  let wax = { amount: '', unit: 'oz' };
+  for (const i of r.ingredients || []) {
+    const m = String(i.amount || '').match(/^\s*(\d+(?:\.\d+)?)\s*([a-z]*)/i);
+    const amount = m ? Number(m[1]) : '', u = (m?.[2] || '').toLowerCase();
+    if (/wax/i.test(i.name)) wax = { amount, unit: u.startsWith('g') ? 'g' : 'oz' };
+    else if (/\boil\b|butter|tallow|lard|lanolin/i.test(i.name)) oils.push({ name: i.name, amount, unit: u.startsWith('cup') ? 'cups' : u.startsWith('g') ? 'g' : 'oz' });
+    else herbs.push({ name: i.name, amount, unit: u.startsWith('g') ? 'g' : 'parts' });
+  }
+  return { oils, wax, herbs, brewHours: r.brewHours || 9 };
+}
+function qtyRow(group, units, i = {}) {
+  return `<div class="qrow"><input placeholder="${group === 'oil' ? 'e.g. Olive oil' : 'e.g. Calendula'}" value="${esc(i.name || '')}" data-q="name" list="ing-names" aria-label="${group === 'oil' ? 'Oil' : 'Herb'}">
+    <input type="number" step="any" min="0" inputmode="decimal" placeholder="Amt" value="${i.amount ?? ''}" data-q="amount" aria-label="Amount">
+    <select data-q="unit" aria-label="Unit">${units.map(([v, l]) => `<option value="${v}" ${(i.unit || units[0][0]) === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+    <button type="button" class="iconbtn" data-rm aria-label="Remove">${ICONS.close}</button></div>`;
+}
 
 const TYPE_LABEL = { tincture: 'Tincture', salve: 'Salve', tea: 'Tea', other: 'Other' };
 
@@ -938,9 +1083,192 @@ function viewRecipes() {
     .filter(r => (f === 'all' || r.type === f) && (!q || [r.name, r.description, ...r.ingredients.map(i => i.name)].join(' ').toLowerCase().includes(q)))
     .sort((a, b) => a.name.localeCompare(b.name));
   return head + `
+    <button class="ing-link" data-go="ingredients"><span>${ICONS.leaf}</span><span><b>Ingredients &amp; suppliers</b><small>${plural(state.ingredients.length, 'ingredient')} · where to order, and when you last did</small></span>${ICONS.chev}</button>
     <div class="searchrow"><label class="search">${ICONS.search}<input type="search" id="rec-q" placeholder="Search recipes or herbs…" value="${esc(ui.search.recipes)}" aria-label="Search recipes"></label></div>
     ${chips('recipes', [['all', 'All'], ['tincture', 'Tinctures'], ['salve', 'Salves'], ['tea', 'Teas'], ['other', 'Other']])}
     <div class="list">${items.map(recipeCard).join('') || '<p class="fineprint">No matches.</p>'}</div>`;
+}
+
+/* ---------- Ingredients, suppliers, orders ---------- */
+
+const ING_KINDS = [['herb', 'Herb'], ['oil', 'Oil'], ['wax', 'Wax'], ['base', 'Alcohol / base'], ['supply', 'Supply'], ['other', 'Other']];
+const ORDER_UNITS = ['oz', 'lb', 'g', 'kg', 'fl oz', 'gal', 'cups', 'each'];
+const ingId = name => 'ing-' + name.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+function guessKind(name) {
+  if (/wax/i.test(name)) return 'wax';
+  if (/\boil\b|butter|tallow|lanolin/i.test(name)) return 'oil';
+  if (/alcohol|vodka|brandy|everclear|grain|glycerin|vinegar|menstruum/i.test(name)) return 'base';
+  if (/\b(bottles?|jars?|tins?|labels?|droppers?|caps?|lids?|bags?|boxes?|pouches?)\b/i.test(name)) return 'supply';
+  return 'herb';
+}
+// Adds names that aren't on the list yet (ids come from the name, so two phones agree). Returns how many.
+function addIngredientNames(names, quiet) {
+  if (!canEdit('ingredients')) return 0;
+  let n = 0;
+  for (const raw of names) {
+    const name = String(raw || '').trim().replace(/\s+/g, ' ');
+    if (!name || name.length > 80) continue;
+    if (state.ingredients.some(i => sameName(i.name, name) || i.id === ingId(name))) continue;
+    state.ingredients.push({ id: ingId(name), name, kind: guessKind(name), notes: '', suppliers: [], orders: [] });
+    n++;
+  }
+  if (n) { save(); if (!quiet) toast(`Added ${plural(n, 'new ingredient')} to your list.`); }
+  return n;
+}
+const ingRecipes = ing => state.recipes.filter(r => r.ingredients.some(i => sameName(i.name, ing.name)));
+const sortedOrders = ing => [...(ing.orders || [])].sort((a, b) => b.date.localeCompare(a.date));
+// { last, every (days), next } from the order history
+function orderPace(ing) {
+  const o = sortedOrders(ing);
+  if (!o.length) return null;
+  const last = o[0].date;
+  if (o.length < 2) return { last };
+  const every = Math.round(daysBetween(o[o.length - 1].date, last) / (o.length - 1));
+  return { last, every, next: every > 0 ? addDays(last, every) : null };
+}
+function paceText(p) {
+  if (!p) return 'Never ordered';
+  const ago = daysBetween(p.last, today());
+  let s = `Last ordered ${ago <= 0 ? 'today' : ago === 1 ? 'yesterday' : ago < 60 ? ago + ' days ago' : fmtDate(p.last)}`;
+  if (p.every) s += ` · usually every ${p.every < 14 ? plural(p.every, 'day') : '~' + plural(Math.round(p.every / 7), 'week')}`;
+  return s;
+}
+const money = n => n === '' || n == null ? '' : '$' + Number(n).toFixed(2);
+
+function viewIngredients() {
+  const q = ui.search.ing.toLowerCase(), f = ui.filters.ing;
+  const head = `<div class="backbar"><button class="iconbtn" data-go="recipes" aria-label="Back to recipes">${ICONS.back}</button></div>`
+    + pageHead(`<span style="color:var(--forest)">${ICONS.leaf}</span>`, 'Ingredients', 'Your master list: suppliers, and when you order.', 'add-ingredient');
+  if (!state.ingredients.length) return head + emptyState('No ingredients yet', 'Add herbs, oils, beeswax and supplies, with where you buy them. Names you type into recipes are added here too.', 'add-ingredient', 'Add an ingredient');
+  const items = state.ingredients
+    .filter(i => (f === 'all' || i.kind === f) && (!q || [i.name, i.notes, ...(i.suppliers || []).map(s => s.name)].join(' ').toLowerCase().includes(q)))
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+  const kinds = ING_KINDS.filter(([k]) => state.ingredients.some(i => i.kind === k));
+  return head + `
+    <div class="searchrow"><label class="search">${ICONS.search}<input type="search" id="ing-q" placeholder="Search ingredients or suppliers…" value="${esc(ui.search.ing)}" aria-label="Search ingredients"></label></div>
+    ${kinds.length > 1 ? chips('ing', [['all', 'All'], ...kinds]) : ''}
+    <div class="list ing-list">${items.map(ingCard).join('') || '<p class="fineprint">No matches.</p>'}</div>`;
+}
+function ingCard(i) {
+  const p = orderPace(i), n = ingRecipes(i).length, due = p?.next && p.next <= today();
+  return `<button class="card ing-card" data-open-ing="${esc(i.id)}">
+    <div class="ing-main"><b>${esc(i.name)}</b>
+      <small>${esc(paceText(p))}${due ? ' · <span class="due">due?</span>' : ''}</small>
+      <small>${(i.suppliers || []).length ? esc(i.suppliers.map(s => s.name).join(', ')) : '<i>No supplier yet</i>'}${n ? ` · in ${plural(n, 'recipe')}` : ''}</small></div>
+    <span class="tag">${(ING_KINDS.find(k => k[0] === i.kind) || ING_KINDS[5])[1]}</span></button>`;
+}
+
+function ingredientDetail(id) {
+  const i = state.ingredients.find(x => x.id === id);
+  if (!i) return;
+  const edit = canEdit('ingredients'), p = orderPace(i), used = ingRecipes(i);
+  const link = s => { try { const u = new URL(/^https?:/i.test(s.url) ? s.url : 'https://' + s.url); return u.protocol.startsWith('http') ? u.href : ''; } catch (e) { return ''; } };
+  openSheet(`
+    <div class="sheet-head"><h2>${esc(i.name)}</h2><button class="iconbtn" data-close aria-label="Close">${ICONS.close}</button></div>
+    <p class="fineprint" style="text-align:left;margin:0 0 12px">${esc(paceText(p))}${p?.next ? ` · next around ${fmtDate(p.next)}` : ''}</p>
+    <h3 class="mini-h">Suppliers</h3>
+    ${(i.suppliers || []).length ? `<ul class="sup-list">${i.suppliers.map(s => `<li><b>${esc(s.name)}</b>${s.url && link(s) ? ` <a href="${esc(link(s))}" target="_blank" rel="noopener noreferrer">Open site ↗</a>` : ''}${s.notes ? `<small>${esc(s.notes)}</small>` : ''}</li>`).join('')}</ul>` : '<p class="fineprint" style="text-align:left">None yet. Tap Edit to add where you buy it.</p>'}
+    <h3 class="mini-h">Orders</h3>
+    ${(i.orders || []).length ? `<ul class="ord-list">${sortedOrders(i).map(o => `<li><div><b>${fmtDate(o.date)}</b> ${esc([o.amount !== '' && o.amount != null ? `${fmtQty(o.amount)} ${o.unit}` : '', o.supplier].filter(Boolean).join(' · '))}
+        ${o.notes ? `<small>${esc(o.notes)}</small>` : ''}</div><span>${money(o.cost)}</span>
+        ${edit ? `<button type="button" class="iconbtn" data-del-order="${esc(o.id)}" aria-label="Delete this order">${ICONS.close}</button>` : ''}</li>`).join('')}</ul>` : '<p class="fineprint" style="text-align:left">No orders logged yet.</p>'}
+    ${used.length ? `<h3 class="mini-h">Used in</h3><p class="used-in">${used.map(r => esc(r.name)).join(', ')}</p>` : ''}
+    ${i.notes ? `<div class="note-box">${esc(i.notes)}</div>` : ''}
+    ${edit ? `<button class="btn block" data-log-order>${ICONS.plus}Log an order</button>
+      <button class="btn block ghost" data-edit-ing>Edit ingredient &amp; suppliers</button>` : ''}`, sheet => {
+    sheet.addEventListener('click', e => {
+      if (e.target.closest('[data-log-order]')) return orderForm(i);
+      if (e.target.closest('[data-edit-ing]')) return ingredientForm(i);
+      const d = e.target.closest('[data-del-order]');
+      if (d && confirm('Delete this order from the history?')) {
+        i.orders = i.orders.filter(o => o.id !== d.dataset.delOrder);
+        save(); render(); ingredientDetail(i.id);
+      }
+    });
+  });
+}
+
+function supRow(s = {}) {
+  return `<div class="sup-row" data-sid="${esc(s.id || uid())}"><input placeholder="Supplier, e.g. Mountain Rose Herbs" value="${esc(s.name || '')}" data-s="name" list="sup-names" aria-label="Supplier name">
+    <input placeholder="Website (optional)" value="${esc(s.url || '')}" data-s="url" inputmode="url" autocapitalize="off" aria-label="Website">
+    <button type="button" class="iconbtn" data-rm aria-label="Remove supplier">${ICONS.close}</button></div>`;
+}
+const allSuppliers = () => [...new Set(state.ingredients.flatMap(i => (i.suppliers || []).map(s => s.name)).filter(Boolean))].sort();
+
+function ingredientForm(existing) {
+  const i = existing || { name: '', kind: 'herb', notes: '', suppliers: [], orders: [] };
+  openSheet(`
+    <div class="sheet-head"><h2>${existing ? 'Edit ingredient' : 'New ingredient'}</h2><button class="iconbtn" data-close aria-label="Close">${ICONS.close}</button></div>
+    <form id="igf" data-guard="Discard your changes to this ingredient?">
+      <label class="field"><span>Name</span><input name="name" required value="${esc(i.name)}" placeholder="e.g. Calendula flowers"></label>
+      <label class="field"><span>Type</span><select name="kind">${ING_KINDS.map(([v, l]) => `<option value="${v}" ${i.kind === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <div class="field"><span>Suppliers</span><div id="sups">${(i.suppliers.length ? i.suppliers : [{}]).map(supRow).join('')}</div>
+        <button type="button" class="btn ghost" data-add-sup>${ICONS.plus}Add supplier</button></div>
+      <datalist id="sup-names">${allSuppliers().map(s => `<option value="${esc(s)}"></option>`).join('')}</datalist>
+      <label class="field"><span>Notes</span><textarea name="notes" placeholder="Grade, cut, organic, how much you usually buy…">${esc(i.notes)}</textarea></label>
+      <button class="btn block" type="submit">${existing ? 'Save' : 'Add ingredient'}</button>
+      ${existing ? '<button type="button" class="btn block ghost danger" data-delete>Delete ingredient</button>' : ''}
+    </form>`, sheet => {
+    const form = $('#igf', sheet);
+    sheet.addEventListener('click', e => {
+      if (e.target.closest('[data-add-sup]')) { $('#sups', sheet).insertAdjacentHTML('beforeend', supRow()); $('#sups', sheet).lastElementChild.querySelector('input').focus(); }
+      const rm = e.target.closest('.sup-row [data-rm]');
+      if (rm) { rm.parentElement.remove(); sheet.dataset.dirty = '1'; }
+    });
+    form.addEventListener('submit', e => {
+      e.preventDefault();
+      const name = form.name.value.trim();
+      const clash = state.ingredients.find(x => x !== existing && sameName(x.name, name));
+      if (clash) { toast(`${clash.name} is already on the list.`); return; }
+      const data = {
+        name, kind: form.kind.value, notes: form.notes.value.trim(),
+        suppliers: $$('.sup-row', sheet).map(row => ({ id: row.dataset.sid, name: $('[data-s=name]', row).value.trim(), url: $('[data-s=url]', row).value.trim() })).filter(s => s.name),
+      };
+      if (existing) Object.assign(existing, data);
+      else state.ingredients.push({ id: state.ingredients.some(x => x.id === ingId(name)) ? 'ing-' + uid() : ingId(name), ...data, orders: [] });
+      save(); closeSheet(); render();
+      toast(existing ? 'Saved' : `${name} added`);
+    });
+    const del = $('[data-delete]', sheet);
+    if (del) del.onclick = () => {
+      if (!confirm(`Delete ${i.name} and its order history?`)) return;
+      state.ingredients = state.ingredients.filter(x => x !== existing);
+      save(); closeSheet(); render();
+    };
+  });
+}
+
+function orderForm(ing) {
+  const last = sortedOrders(ing)[0] || {};
+  const sups = [...new Set([...(ing.suppliers || []).map(s => s.name), ...allSuppliers()])];
+  openSheet(`
+    <div class="sheet-head"><h2>Log an order</h2><button class="iconbtn" data-close aria-label="Close">${ICONS.close}</button></div>
+    <p class="fineprint" style="text-align:left;margin:0 0 12px"><b>${esc(ing.name)}</b></p>
+    <form id="of" data-guard="Discard this order?">
+      <label class="field"><span>Date ordered</span><input type="date" name="date" required value="${today()}"></label>
+      <label class="field"><span>Supplier</span><input name="supplier" list="ord-sups" value="${esc(last.supplier || ing.suppliers?.[0]?.name || '')}" placeholder="Where from"></label>
+      <datalist id="ord-sups">${sups.map(s => `<option value="${esc(s)}"></option>`).join('')}</datalist>
+      <div class="field"><span>Amount</span><div class="two"><input type="number" name="amount" step="any" min="0" inputmode="decimal" value="${last.amount ?? ''}" placeholder="e.g. 1">
+        <select name="unit">${ORDER_UNITS.map(u => `<option ${(last.unit || 'lb') === u ? 'selected' : ''}>${u}</option>`).join('')}</select></div></div>
+      <label class="field"><span>Cost (optional)</span><input type="number" name="cost" step="0.01" min="0" inputmode="decimal" placeholder="$"></label>
+      <label class="field"><span>Notes</span><input name="notes" placeholder="Order #, lot, anything to remember"></label>
+      <button class="btn block" type="submit">Save order</button>
+    </form>`, sheet => {
+    const form = $('#of', sheet);
+    form.addEventListener('submit', e => {
+      e.preventDefault();
+      const supplier = form.supplier.value.trim();
+      ing.orders = [...(ing.orders || []), {
+        id: uid(), date: form.date.value, supplier,
+        amount: form.amount.value === '' ? '' : Number(form.amount.value), unit: form.unit.value,
+        cost: form.cost.value === '' ? '' : Number(form.cost.value), notes: form.notes.value.trim(),
+      }];
+      // A new supplier typed here joins the ingredient's supplier list.
+      if (supplier && !(ing.suppliers || []).some(s => sameName(s.name, supplier))) ing.suppliers = [...(ing.suppliers || []), { id: uid(), name: supplier, url: '' }];
+      save(); closeSheet(); render(); ingredientDetail(ing.id);
+      toast(`Order logged for ${ing.name}`);
+    });
+  });
 }
 
 // "Shopify: Settle (calming drops for dogs) · 7 in stock", or a quiet "Not linked to Shopify".
@@ -1148,9 +1476,15 @@ function viewRecipe() {
   let body = '';
   if (t === 'details') {
     body = `<div class="facts">
-        <div class="fact">${ICONS.clock}<div><small>${isTea ? 'Brew time' : r.type === 'salve' ? 'Oil infuse time' : 'Infuse time'}</small><b>${esc((isTea && r.infuseText) || fmtDuration(r.infuseDays))}</b></div></div>
+        <div class="fact">${ICONS.clock}<div><small>${isTea || r.type === 'salve' ? 'Brew time' : 'Infuse time'}</small><b>${esc(r.type === 'salve' ? `${fmtQty(salveParts(r).brewHours)} hours` : (isTea && r.infuseText) || fmtDuration(r.infuseDays))}</b></div></div>
       </div>
       ${r.steps.length ? `<h2 class="section-h">Steps</h2><ol class="steps">${r.steps.map(s => `<li><span>${esc(s)}</span></li>`).join('')}</ol>` : ''}`;
+  } else if (t === 'ingredients' && r.type === 'salve' && (r.oils || r.herbs || r.wax)) {
+    const sp = salveParts(r);
+    const group = (title, list) => list.length ? `<h2 class="section-h">${title}</h2><ul class="ing">${list.map(i => `<li><span>${esc(i.name)}</span><span>${esc(fmtAmt(i.amount, i.unit))}</span></li>`).join('')}</ul>` : '';
+    body = group('Carrier oils', sp.oils)
+      + (sp.wax.amount !== '' && sp.wax.amount != null ? `<h2 class="section-h">Beeswax</h2><ul class="ing"><li><span>Beeswax</span><span>${esc(fmtAmt(sp.wax.amount, sp.wax.unit))}</span></li></ul>` : '')
+      + group('Herbs', sp.herbs) || '<p class="fineprint">No ingredients listed yet.</p>';
   } else if (t === 'ingredients') {
     body = r.ingredients.length
       ? `<h2 class="section-h">Ingredients &amp; Ratios</h2><ul class="ing">${r.ingredients.map(i => `<li><span>${esc(i.name)}</span><span>${esc(i.amount)}</span></li>`).join('')}</ul>`
@@ -1169,7 +1503,7 @@ function viewRecipe() {
       `<button data-rtab="${v}" aria-pressed="${t === v}">${l}</button>`).join('')}</div>
     ${body}
     ${isTea && canEdit('inventory') ? `<button class="btn block" data-act="log-tea">${ICONS.plus}Log a batch of this tea</button>` : ''}
-    ${canBatch && canEdit(r.type === 'salve' ? 'salves' : 'tinctures') ? `<button class="btn block" data-act="batch-from-recipe">${ICONS.plus}Start a ${r.type === 'salve' ? 'salve batch' : 'tincture'} from this recipe</button>` : ''}`;
+    ${canBatch && canEdit(r.type === 'salve' ? 'salves' : 'tinctures') ? `<button class="btn block" data-act="batch-from-recipe">${ICONS.plus}${r.type === 'salve' ? 'Brew this salve' : 'Start a tincture from this recipe'}</button>` : ''}`;
 }
 
 // Center-crops a picture to w×h (portrait 3:4 for batch cards) as a small JPEG.
@@ -1265,7 +1599,7 @@ function recipeForm(existing, presetType = 'tincture') {
   const r = restored ? { ...base, ...restored.data } : base;
   const days = r.infuseDays || 0;
   const useWeeks = days % 7 === 0;
-  const ingRow = (i = { name: '', amount: '' }) => `<div class="ingrow"><input placeholder="Herb or ingredient" value="${esc(i.name)}" data-ing="name"><input placeholder="1 part" value="${esc(i.amount)}" data-ing="amount"><button type="button" class="iconbtn" data-rm aria-label="Remove">${ICONS.close}</button></div>`;
+  const ingRow = (i = { name: '', amount: '' }) => `<div class="ingrow"><input placeholder="Herb or ingredient" value="${esc(i.name)}" data-ing="name" list="ing-names"><input placeholder="1 part" value="${esc(i.amount)}" data-ing="amount"><button type="button" class="iconbtn" data-rm aria-label="Remove">${ICONS.close}</button></div>`;
   openSheet(`
     <div class="sheet-head"><h2>${existing ? 'Edit recipe' : 'New recipe'}</h2><button class="iconbtn" data-close aria-label="Close">${ICONS.close}</button></div>
     ${restored ? `<p class="draft-note">${ICONS.leaf}<span>Picked up where you left off.</span><button type="button" class="linkbtn" data-draft-reset>Start over</button></p>` : ''}
@@ -1280,32 +1614,70 @@ function recipeForm(existing, presetType = 'tincture') {
           </div>
         </div></div>
       <label class="field"><span>Type</span><select name="type">${Object.entries(TYPE_LABEL).map(([v, l]) => `<option value="${v}" ${r.type === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
-      ${shop.products.length ? `<label class="field"><span>Shopify product</span>
-        <select name="shopProduct">
-          <option value="">— Not linked —</option>
-          ${[...shop.products].sort((a, b) => a.title.localeCompare(b.title)).map(p => `<option value="${esc(p.product_id)}" ${p.product_id === (r.shopProduct !== undefined ? r.shopProduct : linkedProductId(r.name)) ? 'selected' : ''}>${esc(p.title)} · ${p.available} in stock</option>`).join('')}
-        </select>
-        <small>Shows this recipe's Shopify stock, and flags it when it runs low with nothing brewing.</small></label>` : ''}
+      ${shop.products.length ? `<div class="field"><span>Shopify product</span>
+        <input type="hidden" name="shopProduct" value="${esc(r.shopProduct !== undefined ? r.shopProduct : linkedProductId(r.name))}">
+        <div class="pp">
+          <div class="pp-chosen" id="pp-chosen"></div>
+          <label class="search pp-search">${ICONS.search}<input type="search" id="pp-q" placeholder="Search Shopify products…" autocomplete="off" aria-label="Search Shopify products"></label>
+          <div class="pp-list" id="pp-list" hidden></div>
+        </div>
+        <small>Shows this recipe's Shopify stock, and flags it when it runs low with nothing brewing.</small></div>` : ''}
       <label class="field"><span>Short description</span><input name="description" value="${esc(r.description)}" placeholder="What it's for"></label>
-      <div class="field" id="infuse-days" ${r.type === 'tea' ? 'hidden' : ''}><span>Infuse time</span>
+      <div class="field" id="infuse-days" ${r.type === 'tea' || r.type === 'salve' ? 'hidden' : ''}><span>Infuse time</span>
         <div class="two"><input type="number" name="amount" min="0" value="${days ? (useWeeks ? days / 7 : days) : ''}" inputmode="numeric">
         <select name="unit"><option value="7" ${useWeeks ? 'selected' : ''}>weeks</option><option value="1" ${useWeeks ? '' : 'selected'}>days</option></select></div>
         <small>Used as the default countdown when you start a batch.</small></div>
       <label class="field" id="brew-time" ${r.type === 'tea' ? '' : 'hidden'}><span>Brew time</span><input name="infuseText" value="${esc(r.infuseText)}" placeholder="${r.type === 'tea' ? 'e.g. 5 min at 200°F' : 'e.g. 4–6 weeks'}"></label>
-      <div class="field"><span>Ingredients &amp; ratios</span><div id="ings">${(r.ingredients.length ? r.ingredients : [{ name: '', amount: '' }]).map(ingRow).join('')}</div>
+      ${(() => { const sp = salveParts(r); return `<div class="salve-only" ${r.type === 'salve' ? '' : 'hidden'}>
+        <div class="field"><span>Carrier oils</span><div id="oils">${(sp.oils.length ? sp.oils : [{}]).map(i => qtyRow('oil', OIL_UNITS, i)).join('')}</div>
+          <button type="button" class="btn ghost" data-add-q="oil">${ICONS.plus}Add oil</button></div>
+        <div class="field"><span>Beeswax</span><div class="two"><input type="number" step="any" min="0" inputmode="decimal" name="waxAmount" placeholder="Amount" value="${sp.wax.amount ?? ''}">
+          <select name="waxUnit">${WAX_UNITS.map(([v, l]) => `<option value="${v}" ${(sp.wax.unit || 'oz') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div></div>
+        <div class="field"><span>Herbs</span><div id="herbs">${(sp.herbs.length ? sp.herbs : [{}]).map(i => qtyRow('herb', HERB_UNITS, i)).join('')}</div>
+          <button type="button" class="btn ghost" data-add-q="herb">${ICONS.plus}Add herb</button></div>
+        <div class="field"><span>Brew time</span><div class="two"><input type="number" name="brewHours" min="0.25" max="72" step="any" inputmode="decimal" value="${sp.brewHours}"><span class="unit-label">hours</span></div>
+          <small>The timer starts when you tap Brew on a new batch.</small></div>
+      </div>`; })()}
+      <div class="field" id="ings-field" ${r.type === 'salve' ? 'hidden' : ''}><span>Ingredients &amp; ratios</span><div id="ings">${(r.ingredients.length ? r.ingredients : [{ name: '', amount: '' }]).map(ingRow).join('')}</div>
         <button type="button" class="btn ghost" data-add-ing>${ICONS.plus}Add ingredient</button></div>
       <label class="field"><span>Steps</span><textarea name="steps" rows="5" placeholder="One step per line">${esc(r.steps.join('\n'))}</textarea></label>
       <label class="field"><span>Notes</span><textarea name="notes" placeholder="Dosage, cautions, sourcing, label text…">${esc(r.notes)}</textarea></label>
+      <datalist id="ing-names">${state.ingredients.map(i => `<option value="${esc(i.name)}"></option>`).join('')}</datalist>
       <button class="btn block" type="submit">${existing ? 'Save recipe' : 'Add recipe'}</button>
       ${existing ? '<button class="btn danger block" type="button" data-delete style="margin-top:10px">Delete recipe</button>' : ''}
     </form>`, sheet => {
     const form = $('#rf', sheet);
     const ings = $('#ings', sheet);
+    bindProductPicker(sheet, form);
     // Teas are brewed, not infused: no countdown, and "Brew time" wording.
     form.type.addEventListener('change', () => {
-      const tea = form.type.value === 'tea';
-      $('#infuse-days', sheet).hidden = tea;
+      const tea = form.type.value === 'tea', salve = form.type.value === 'salve';
+      $('#infuse-days', sheet).hidden = tea || salve;
       $('#brew-time', sheet).hidden = !tea;
+      $('#ings-field', sheet).hidden = salve;
+      $('.salve-only', sheet).hidden = !salve;
+    });
+    sheet.addEventListener('click', e => {
+      const add = e.target.closest('[data-add-q]');
+      if (add) {
+        const box = $(add.dataset.addQ === 'oil' ? '#oils' : '#herbs', sheet);
+        box.insertAdjacentHTML('beforeend', qtyRow(add.dataset.addQ, add.dataset.addQ === 'oil' ? OIL_UNITS : HERB_UNITS));
+        box.lastElementChild.querySelector('input').focus();
+        return;
+      }
+      const rm = e.target.closest('.qrow [data-rm]');
+      if (rm) { rm.parentElement.remove(); sheet.dataset.dirty = '1'; form.dispatchEvent(new Event('input')); }
+    });
+    const readQ = sel => $$(`${sel} .qrow`, sheet).map(row => ({
+      name: $('[data-q=name]', row).value.trim(),
+      amount: $('[data-q=amount]', row).value === '' ? '' : Number($('[data-q=amount]', row).value),
+      unit: $('[data-q=unit]', row).value,
+    }));
+    const salveData = () => ({
+      oils: readQ('#oils').filter(x => x.name || x.amount !== ''),
+      wax: { amount: form.waxAmount.value === '' ? '' : Number(form.waxAmount.value), unit: form.waxUnit.value },
+      herbs: readQ('#herbs').filter(x => x.name || x.amount !== ''),
+      brewHours: Number(form.brewHours.value) || 9,
     });
     $('[data-add-ing]', sheet).onclick = () => { ings.insertAdjacentHTML('beforeend', ingRow()); ings.lastElementChild.querySelector('input').focus(); };
     ings.addEventListener('click', e => { const rm = e.target.closest('[data-rm]'); if (rm) rm.parentElement.remove(); });
@@ -1330,6 +1702,7 @@ function recipeForm(existing, presetType = 'tincture') {
       infuseText: form.infuseText.value,
       ingredients: $$('.ingrow', ings).map(row => ({ name: $('[data-ing=name]', row).value, amount: $('[data-ing=amount]', row).value })).filter(i => i.name || i.amount),
       steps: form.steps.value.split('\n'), notes: form.notes.value, photo,
+      ...(form.type.value === 'salve' ? salveData() : {}),
       ...(form.shopProduct ? { shopProduct: form.shopProduct.value } : {}),
     });
     let draftTimer;
@@ -1377,6 +1750,14 @@ function recipeForm(existing, presetType = 'tincture') {
         notes: form.notes.value.trim(),
         photo,
       };
+      if (data.type === 'salve') {
+        const sp = salveData();
+        sp.oils = sp.oils.filter(x => x.name); sp.herbs = sp.herbs.filter(x => x.name);
+        Object.assign(data, sp, { infuseDays: 0 });
+        data.ingredients = [...sp.oils.map(x => ({ name: x.name, amount: fmtAmt(x.amount, x.unit) })),
+          ...(sp.wax.amount !== '' ? [{ name: 'Beeswax', amount: fmtAmt(sp.wax.amount, sp.wax.unit) }] : []),
+          ...sp.herbs.map(x => ({ name: x.name, amount: fmtAmt(x.amount, x.unit) }))];
+      } else Object.assign(data, { oils: undefined, wax: undefined, herbs: undefined, brewHours: undefined });
       // Shopify link: point the chosen product at this recipe's name (and let go of the old one).
       if (form.shopProduct) {
         const before = linkedProductId(base.name), chosen = form.shopProduct.value;
@@ -1385,6 +1766,7 @@ function recipeForm(existing, presetType = 'tincture') {
       }
       if (existing) Object.assign(existing, data);
       else { const id = uid(); state.recipes.push({ id, ...data }); ui.recipeId = id; ui.recipeTab = 'details'; }
+      addIngredientNames(data.ingredients.map(i => i.name));
       clearRecipeDraft();
       save(); closeSheet(); render();
     });
@@ -1480,7 +1862,7 @@ function viewSettings() {
 
 /* ================= Cloud sync (Supabase) ================= */
 
-const COLLECTIONS = ['tinctures', 'salves', 'inventory', 'recipes'];
+const COLLECTIONS = ['tinctures', 'salves', 'inventory', 'recipes', 'ingredients'];
 const SYNCED_KEY = 'mtws-synced-v1';
 const TABLE = 'apothecary_items';
 const cfg = window.MTWS_CONFIG || {};
@@ -1606,6 +1988,7 @@ async function pullChanges() {
     }
     // Anything this person can't change is now exactly what's in the studio.
     storeSynced(currentMap());
+    if (!state.ingredients.length && state.recipes.length && canEdit('ingredients') && addIngredientNames(state.recipes.flatMap(r => r.ingredients.map(i => i.name)), true)) render();
     setSyncState('idle');
     if (changed && !$('#sheet-root').firstChild && !document.activeElement?.matches('input, textarea, select')) render();
   } catch (e) {
@@ -1657,6 +2040,46 @@ function shopImage(name, width = 400) {
   if (!p) return '';
   try { const u = new URL(p.image); u.searchParams.set('width', width); return u.href; } catch { return ''; }
 }
+function productThumb(p, width = 96) {
+  if (!p?.image) return ICONS.tag;
+  try { const u = new URL(p.image); u.searchParams.set('width', width); return `<img src="${u.href}" alt="" loading="lazy">`; } catch (e) { return ICONS.tag; }
+}
+
+// Type-to-search product picker (replaces a 124-item dropdown). Writes the chosen id into
+// the form's hidden "shopProduct" input and fires "change" so drafts and the discard guard see it.
+function bindProductPicker(sheet, form) {
+  const hidden = form.shopProduct, q = $('#pp-q', sheet), list = $('#pp-list', sheet), chosen = $('#pp-chosen', sheet);
+  if (!hidden || !q) return;
+  const showChosen = () => {
+    const p = shop.products.find(x => x.product_id === hidden.value);
+    chosen.innerHTML = p
+      ? `<div class="pp-row chosen"><span class="pp-img">${productThumb(p)}</span><span class="pp-text"><b>${esc(p.title)}</b><small>${p.available} in stock</small></span>
+          <button type="button" class="iconbtn" data-pp-clear aria-label="Unlink this product">${ICONS.close}</button></div>`
+      : '<p class="pp-none">Not linked to Shopify</p>';
+  };
+  const pick = id => { hidden.value = id; hidden.dispatchEvent(new Event('change', { bubbles: true })); q.value = ''; list.hidden = true; showChosen(); };
+  const matches = () => {
+    const words = q.value.toLowerCase().split(/\s+/).filter(Boolean);
+    return words.length ? shop.products.filter(p => words.every(w => p.title.toLowerCase().includes(w))).sort((a, b) => a.title.localeCompare(b.title)).slice(0, 8) : [];
+  };
+  q.addEventListener('input', () => {
+    const m = matches();
+    list.hidden = !q.value.trim();
+    list.innerHTML = m.length
+      ? m.map(p => `<button type="button" class="pp-row" data-pp="${esc(p.product_id)}"><span class="pp-img">${productThumb(p)}</span><span class="pp-text"><b>${esc(p.title)}</b><small>${p.available} in stock</small></span></button>`).join('')
+      : '<p class="pp-none">No products match.</p>';
+  });
+  q.addEventListener('keydown', e => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault(); e.stopPropagation();
+    const first = matches()[0];
+    if (first) pick(first.product_id);
+  });
+  list.addEventListener('click', e => { const b = e.target.closest('[data-pp]'); if (b) pick(b.dataset.pp); });
+  chosen.addEventListener('click', e => { if (e.target.closest('[data-pp-clear]')) pick(''); });
+  showChosen();
+}
+
 // Her own photo wins; otherwise the Shopify product photo.
 const picFor = (item, width) => item.photo || shopImage(item.name, width);
 
@@ -2246,7 +2669,7 @@ function checkReminders() {
     for (const b of state[KIND[kind].list]) {
       const info = batchInfo(b);
       if (info.ready && !b.notifiedReady) {
-        alerts.push([`${b.name} is ready`, kind === 'tincture' ? 'Time to strain and bottle it.' : 'The oil is ready. Time to make the salve.', 'ready']);
+        alerts.push([`${b.name} is ready`, kind === 'tincture' ? 'Time to strain and bottle it.' : b.brewEnd ? 'Done brewing. Time to add the beeswax and pour.' : 'The oil is ready. Time to make the salve.', 'ready']);
         b.notifiedReady = true;
       }
     }
@@ -2346,8 +2769,9 @@ function bindView() {
         const f = check.dataset.check;
         item[f] = item[f] ? null : today();
         save(); render();
-        toast(isComplete(item) && TAB_FOR_TYPE[item.type] ? `${item.name} is bottled and labeled. Moved to Finished ✓`
-          : item[f] ? `${item.name}: ${f === 'bottled' ? 'bottled' : 'labeled'} ✓` : `${item.name}: unchecked ${f}`);
+        const bw = bottledWord(item.type).toLowerCase();
+        toast(isComplete(item) && TAB_FOR_TYPE[item.type] ? `${item.name} is ${bw} and labeled. Moved to Finished ✓`
+          : item[f] ? `${item.name}: ${f === 'bottled' ? bw : 'labeled'} ✓` : `${item.name}: unchecked ${f === 'bottled' ? bw : 'labeled'}`);
       }
       return;
     }
@@ -2375,6 +2799,7 @@ function bindView() {
     else if (act === 'home-add-salve') batchForm('salve');
     else if (act === 'add-item') itemForm();
     else if (act === 'add-recipe') recipeForm();
+    else if (act === 'add-ingredient') ingredientForm();
     else if (act === 'add-tea') recipeForm(null, 'tea');
     else if (act === 'log-tea') {
       const r = state.recipes.find(x => x.id === ui.recipeId);
@@ -2402,6 +2827,7 @@ function bindView() {
     else if (act === 'shop-links') shopLinksSheet();
     else if (act === 'shop-sync') syncShopNow();
     else if (act === 'trend-all') { ui.trendAll = !ui.trendAll; render(); }
+    else if (act === 'tsort') { state.settings.tinctureSort = t.closest('[data-act]').dataset.val; save(); render(); }
     else if (act === 'alert-all') {
       const n = Math.max(0, Math.min(9999, Math.round(Number($('#alert-all').value) || 0)));
       const linked = shop.products.filter(p => p.match_name && !p.ignored);
@@ -2420,6 +2846,9 @@ function bindView() {
   if (invQ) invQ.oninput = () => { ui.search.inventory = invQ.value; rerenderKeepingFocus('#inv-q'); };
   const invT = $('#inv-type', v);
   if (invT) invT.onchange = () => { ui.filters.inventory = invT.value; render(); };
+  const ingQ = $('#ing-q', v);
+  if (ingQ) ingQ.oninput = () => { ui.search.ing = ingQ.value; rerenderKeepingFocus('#ing-q'); };
+  v.querySelectorAll('[data-open-ing]').forEach(el => { el.onclick = () => ingredientDetail(el.dataset.openIng); });
   const recQ = $('#rec-q', v);
   if (recQ) recQ.oninput = () => { ui.search.recipes = recQ.value; rerenderKeepingFocus('#rec-q'); };
 
@@ -2639,6 +3068,23 @@ setInterval(() => {
   checkReminders();
   if (today() !== renderedDay && !$('#sheet-root').firstChild) { renderedDay = today(); render(); }
 }, 60 * 60 * 1000);
+const brewSeenDone = new Set();
+setInterval(() => {
+  if (document.visibilityState !== 'visible') return;
+  let crossed = false;
+  for (const b of state.salves) {
+    if (!b.brewEnd) continue;
+    const info = batchInfo(b);
+    $$(`[data-brew-left="${b.id}"]`).forEach(el => { el.textContent = leftText(info); });
+    $$(`[data-brew-bar="${b.id}"]`).forEach(el => { el.style.width = info.pct + '%'; });
+    $$(`[data-brew-pct="${b.id}"]`).forEach(el => { el.textContent = info.pct + '%'; });
+    if (info.ready && !brewSeenDone.has(b.id)) { brewSeenDone.add(b.id); crossed = true; }
+  }
+  if (!crossed) return;
+  checkReminders();
+  if (!$('#sheet-root').firstChild && !document.activeElement?.matches('input, textarea, select')) render();
+}, 30 * 1000);
+
 // Coming back to the app after a minute or more counts as opening it again.
 let hiddenAt = 0;
 document.addEventListener('visibilitychange', () => {
