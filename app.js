@@ -2134,9 +2134,18 @@ function openSheet(html, mount) {
   root.innerHTML = `<div class="scrim"><div class="sheet" role="dialog" aria-modal="true"><div class="grab"></div>${html}</div></div>`;
   const scrim = $('.scrim', root);
   const sheet = $('.sheet', root);
-  scrim.addEventListener('click', e => { if (e.target === scrim || e.target.closest('[data-close]')) requestCloseSheet(); });
-  // Forms marked data-guard ask before throwing away changes (a stray tap outside, the X, Esc).
+  // Forms (data-guard) close only with their X: on iPhone a scroll or text selection that ends
+  // off the form, or the "ghost" tap after a dropdown or the keyboard closes, lands on the dim
+  // background and used to close the form out from under her. Other sheets still close on a
+  // real tap outside (one that started and ended on the background).
   const guarded = sheet.querySelector('form[data-guard]');
+  let pressedScrim = false;
+  scrim.addEventListener('pointerdown', e => { pressedScrim = e.target === scrim; });
+  scrim.addEventListener('click', e => {
+    if (e.target.closest('[data-close]')) requestCloseSheet();
+    else if (e.target === scrim && pressedScrim && !guarded) closeSheet();
+    pressedScrim = false;
+  });
   if (guarded) ['input', 'change'].forEach(t => guarded.addEventListener(t, () => { sheet.dataset.dirty = '1'; }));
   document.body.style.overflow = 'hidden';
   mount?.(sheet);
