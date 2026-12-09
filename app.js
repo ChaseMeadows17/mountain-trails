@@ -831,7 +831,7 @@ function salveBrewForm(existing, presetRecipeId, presetName) {
 function salveRecipeSummary(r) {
   const sp = salveParts(r);
   const line = (label, list) => list.length ? `<div><small>${label}</small> ${list.map(x => `${esc(x.name)}${x.amount !== '' && x.amount != null ? ` <b>${fmtAmt(x.amount, x.unit)}</b>` : ''}`).join(' · ')}</div>` : '';
-  return `<div class="salve-sum">${line('Oils', sp.oils)}${sp.wax.amount !== '' && sp.wax.amount != null ? `<div><small>Beeswax</small> <b>${fmtAmt(sp.wax.amount, sp.wax.unit)}</b></div>` : ''}${line('Herbs', sp.herbs)}</div>`;
+  return `<div class="salve-sum">${line('Oils', sp.oils)}${line('Butters', sp.butters)}${sp.wax.amount !== '' && sp.wax.amount != null ? `<div><small>Beeswax</small> <b>${fmtAmt(sp.wax.amount, sp.wax.unit)}</b></div>` : ''}${line('Herbs', sp.herbs)}${line('Other', sp.misc)}</div>`;
 }
 
 function batchDetail(kind, id) {
@@ -977,29 +977,39 @@ function finishForm(kind, b) {
 const OIL_UNITS = [['cups', 'cups'], ['oz', 'oz'], ['g', 'grams']];
 const WAX_UNITS = [['oz', 'oz'], ['g', 'grams']];
 const HERB_UNITS = [['parts', 'parts'], ['g', 'grams']];
+const BUTTER_UNITS = OIL_UNITS;
+const MISC_UNITS = [['tsp', 'tsp'], ['tbsp', 'tbsp'], ['cups', 'cups']];
+// The repeatable rows on a salve recipe: [key, box id, units, "Add …" label, placeholder]
+const SALVE_GROUPS = {
+  oil: ['oils', OIL_UNITS, 'Add oil', 'e.g. Olive oil'],
+  butter: ['butters', BUTTER_UNITS, 'Add butter', 'e.g. Shea butter'],
+  herb: ['herbs', HERB_UNITS, 'Add herb', 'e.g. Calendula'],
+  misc: ['misc', MISC_UNITS, 'Add other ingredient', 'e.g. Vitamin E'],
+};
 // 2, 'cups' -> "2 cups"; 1, 'parts' -> "1 part"; 28, 'g' -> "28 g"
 function fmtAmt(a, unit) {
   if (a === '' || a == null) return '';
-  const n = Number(a), one = n === 1;
+  const n = Number(a), one = n > 0 && n <= 1;
   const u = unit === 'g' ? 'g' : unit === 'parts' ? (one ? 'part' : 'parts') : unit === 'cups' ? (one ? 'cup' : 'cups') : unit || '';
   return `${fmtQty(n)} ${u}`.trim();
 }
 // A salve recipe's oils / beeswax / herbs. Older salve recipes kept one ingredient list: sort it.
 function salveParts(r) {
-  if (r.oils || r.herbs || r.wax) return { oils: r.oils || [], wax: r.wax || { amount: '', unit: 'oz' }, herbs: r.herbs || [], brewHours: r.brewHours || 9 };
-  const oils = [], herbs = [];
+  if (r.oils || r.herbs || r.wax) return { oils: r.oils || [], butters: r.butters || [], wax: r.wax || { amount: '', unit: 'oz' }, herbs: r.herbs || [], misc: r.misc || [], brewHours: r.brewHours || 9 };
+  const oils = [], herbs = [], butters = [];
   let wax = { amount: '', unit: 'oz' };
   for (const i of r.ingredients || []) {
     const m = String(i.amount || '').match(/^\s*(\d+(?:\.\d+)?)\s*([a-z]*)/i);
     const amount = m ? Number(m[1]) : '', u = (m?.[2] || '').toLowerCase();
     if (/wax/i.test(i.name)) wax = { amount, unit: u.startsWith('g') ? 'g' : 'oz' };
-    else if (/\boil\b|butter|tallow|lard|lanolin/i.test(i.name)) oils.push({ name: i.name, amount, unit: u.startsWith('cup') ? 'cups' : u.startsWith('g') ? 'g' : 'oz' });
+    else if (/butter/i.test(i.name)) butters.push({ name: i.name, amount, unit: u.startsWith('cup') ? 'cups' : u.startsWith('g') ? 'g' : 'oz' });
+    else if (/\boil\b|tallow|lard|lanolin/i.test(i.name)) oils.push({ name: i.name, amount, unit: u.startsWith('cup') ? 'cups' : u.startsWith('g') ? 'g' : 'oz' });
     else herbs.push({ name: i.name, amount, unit: u.startsWith('g') ? 'g' : 'parts' });
   }
-  return { oils, wax, herbs, brewHours: r.brewHours || 9 };
+  return { oils, butters, wax, herbs, misc: [], brewHours: r.brewHours || 9 };
 }
 function qtyRow(group, units, i = {}) {
-  return `<div class="qrow"><input placeholder="${group === 'oil' ? 'e.g. Olive oil' : 'e.g. Calendula'}" value="${esc(i.name || '')}" data-q="name" list="ing-names" aria-label="${group === 'oil' ? 'Oil' : 'Herb'}">
+  return `<div class="qrow"><input placeholder="${SALVE_GROUPS[group][3]}" value="${esc(i.name || '')}" data-q="name" list="ing-names" aria-label="Ingredient">
     <input type="number" step="any" min="0" inputmode="decimal" placeholder="Amt" value="${i.amount ?? ''}" data-q="amount" aria-label="Amount">
     <select data-q="unit" aria-label="Unit">${units.map(([v, l]) => `<option value="${v}" ${(i.unit || units[0][0]) === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
     <button type="button" class="iconbtn" data-rm aria-label="Remove">${ICONS.close}</button></div>`;
@@ -1488,12 +1498,12 @@ function viewRecipe() {
         <div class="fact">${ICONS.clock}<div><small>${isTea || r.type === 'salve' ? 'Brew time' : 'Infuse time'}</small><b>${esc(r.type === 'salve' ? `${fmtQty(salveParts(r).brewHours)} hours` : (isTea && r.infuseText) || fmtDuration(r.infuseDays))}</b></div></div>
       </div>
       ${r.steps.length ? `<h2 class="section-h">Steps</h2><ol class="steps">${r.steps.map(s => `<li><span>${esc(s)}</span></li>`).join('')}</ol>` : ''}`;
-  } else if (t === 'ingredients' && r.type === 'salve' && (r.oils || r.herbs || r.wax)) {
+  } else if (t === 'ingredients' && r.type === 'salve' && (r.oils || r.herbs || r.wax || r.butters || r.misc)) {
     const sp = salveParts(r);
     const group = (title, list) => list.length ? `<h2 class="section-h">${title}</h2><ul class="ing">${list.map(i => `<li><span>${esc(i.name)}</span><span>${esc(fmtAmt(i.amount, i.unit))}</span></li>`).join('')}</ul>` : '';
-    body = group('Carrier oils', sp.oils)
+    body = group('Carrier oils', sp.oils) + group('Butters', sp.butters)
       + (sp.wax.amount !== '' && sp.wax.amount != null ? `<h2 class="section-h">Beeswax</h2><ul class="ing"><li><span>Beeswax</span><span>${esc(fmtAmt(sp.wax.amount, sp.wax.unit))}</span></li></ul>` : '')
-      + group('Herbs', sp.herbs) || '<p class="fineprint">No ingredients listed yet.</p>';
+      + group('Herbs', sp.herbs) + group('Other ingredients', sp.misc) || '<p class="fineprint">No ingredients listed yet.</p>';
   } else if (t === 'ingredients') {
     body = r.ingredients.length
       ? `<h2 class="section-h">Ingredients &amp; Ratios</h2><ul class="ing">${r.ingredients.map(i => `<li><span>${esc(i.name)}</span><span>${esc(i.amount)}</span></li>`).join('')}</ul>`
@@ -1640,10 +1650,14 @@ function recipeForm(existing, presetType = 'tincture') {
       ${(() => { const sp = salveParts(r); return `<div class="salve-only" ${r.type === 'salve' ? '' : 'hidden'}>
         <div class="field"><span>Carrier oils</span><div id="oils">${(sp.oils.length ? sp.oils : [{}]).map(i => qtyRow('oil', OIL_UNITS, i)).join('')}</div>
           <button type="button" class="btn ghost" data-add-q="oil">${ICONS.plus}Add oil</button></div>
+        <div class="field"><span>Butters</span><div id="butters">${sp.butters.map(i => qtyRow('butter', BUTTER_UNITS, i)).join('')}</div>
+          <button type="button" class="btn ghost" data-add-q="butter">${ICONS.plus}Add butter</button></div>
         <div class="field"><span>Beeswax</span><div class="two"><input type="number" step="any" min="0" inputmode="decimal" name="waxAmount" placeholder="Amount" value="${sp.wax.amount ?? ''}">
           <select name="waxUnit">${WAX_UNITS.map(([v, l]) => `<option value="${v}" ${(sp.wax.unit || 'oz') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div></div>
         <div class="field"><span>Herbs</span><div id="herbs">${(sp.herbs.length ? sp.herbs : [{}]).map(i => qtyRow('herb', HERB_UNITS, i)).join('')}</div>
           <button type="button" class="btn ghost" data-add-q="herb">${ICONS.plus}Add herb</button></div>
+        <div class="field"><span>Other ingredients</span><div id="misc">${sp.misc.map(i => qtyRow('misc', MISC_UNITS, i)).join('')}</div>
+          <button type="button" class="btn ghost" data-add-q="misc">${ICONS.plus}Add other ingredient</button></div>
         <div class="field"><span>Brew time</span><div class="two"><input type="number" name="brewHours" min="0.25" max="72" step="any" inputmode="decimal" value="${sp.brewHours}"><span class="unit-label">hours</span></div>
           <small>The timer starts when you tap Brew on a new batch.</small></div>
       </div>`; })()}
@@ -1669,8 +1683,9 @@ function recipeForm(existing, presetType = 'tincture') {
     sheet.addEventListener('click', e => {
       const add = e.target.closest('[data-add-q]');
       if (add) {
-        const box = $(add.dataset.addQ === 'oil' ? '#oils' : '#herbs', sheet);
-        box.insertAdjacentHTML('beforeend', qtyRow(add.dataset.addQ, add.dataset.addQ === 'oil' ? OIL_UNITS : HERB_UNITS));
+        const [boxId, units] = SALVE_GROUPS[add.dataset.addQ];
+        const box = $('#' + boxId, sheet);
+        box.insertAdjacentHTML('beforeend', qtyRow(add.dataset.addQ, units));
         box.lastElementChild.querySelector('input').focus();
         return;
       }
@@ -1686,6 +1701,8 @@ function recipeForm(existing, presetType = 'tincture') {
       oils: readQ('#oils').filter(x => x.name || x.amount !== ''),
       wax: { amount: form.waxAmount.value === '' ? '' : Number(form.waxAmount.value), unit: form.waxUnit.value },
       herbs: readQ('#herbs').filter(x => x.name || x.amount !== ''),
+      butters: readQ('#butters').filter(x => x.name || x.amount !== ''),
+      misc: readQ('#misc').filter(x => x.name || x.amount !== ''),
       brewHours: Number(form.brewHours.value) || 9,
     });
     $('[data-add-ing]', sheet).onclick = () => { ings.insertAdjacentHTML('beforeend', ingRow()); ings.lastElementChild.querySelector('input').focus(); };
@@ -1761,12 +1778,13 @@ function recipeForm(existing, presetType = 'tincture') {
       };
       if (data.type === 'salve') {
         const sp = salveData();
-        sp.oils = sp.oils.filter(x => x.name); sp.herbs = sp.herbs.filter(x => x.name);
+        for (const k of ['oils', 'butters', 'herbs', 'misc']) sp[k] = sp[k].filter(x => x.name);
         Object.assign(data, sp, { infuseDays: 0 });
-        data.ingredients = [...sp.oils.map(x => ({ name: x.name, amount: fmtAmt(x.amount, x.unit) })),
+        const flat = list => list.map(x => ({ name: x.name, amount: fmtAmt(x.amount, x.unit) }));
+        data.ingredients = [...flat(sp.oils), ...flat(sp.butters),
           ...(sp.wax.amount !== '' ? [{ name: 'Beeswax', amount: fmtAmt(sp.wax.amount, sp.wax.unit) }] : []),
-          ...sp.herbs.map(x => ({ name: x.name, amount: fmtAmt(x.amount, x.unit) }))];
-      } else Object.assign(data, { oils: undefined, wax: undefined, herbs: undefined, brewHours: undefined });
+          ...flat(sp.herbs), ...flat(sp.misc)];
+      } else Object.assign(data, { oils: undefined, butters: undefined, wax: undefined, herbs: undefined, misc: undefined, brewHours: undefined });
       // Shopify link: point the chosen product at this recipe's name (and let go of the old one).
       if (form.shopProduct) {
         const before = linkedProductId(base.name), chosen = form.shopProduct.value;
