@@ -231,12 +231,13 @@ function inventoryArt(type) {
 const ui = {
   tab: 'home',
   filters: { infusing: 'all', salves: 'all', inventory: 'all', recipes: 'all', todo: 'all', trend: '30', ing: 'all' },
-  search: { inventory: '', recipes: '', ing: '' },
+  search: { inventory: '', recipes: '', ing: '', batches: '' },
   recipeId: null,
   recipeTab: 'details',
 };
 
 function go(tab) {
+  if (tab !== ui.tab) ui.search.batches = '';
   ui.tab = tab;
   ui.recipeId = null;
   render();
@@ -588,7 +589,8 @@ function viewBatches(kind) {
   const pending = stillToFinish(kind);
   if (ui.filters[k.filterKey] === 'finish' && !pending.length) ui.filters[k.filterKey] = 'all'; // all done
   const f = ui.filters[k.filterKey];
-  const shown = f === 'finish' ? [] : all.filter(b => f === 'all' || (f === 'ready') === batchInfo(b).ready);
+  const q = ui.search.batches.trim().toLowerCase();
+  const shown = f === 'finish' ? [] : all.filter(b => (f === 'all' || (f === 'ready') === batchInfo(b).ready) && (!q || b.name.toLowerCase().includes(q)));
 
   const head = kind === 'tincture'
     ? pageHead(sprigArt('lavender', 56, 56), 'Tinctures', all.length
@@ -611,9 +613,17 @@ function viewBatches(kind) {
   }
 
   const cards = shown.map(b => batchCard(kind, b)).join('') ||
-    (f === 'finish' ? '' : `<p class="fineprint">Nothing ${f === 'all' ? 'infusing' : 'here'} right now.</p>`);
+    (f === 'finish' ? '' : q ? '<p class="fineprint">No batches match.</p>' : `<p class="fineprint">Nothing ${f === 'all' ? 'infusing' : 'here'} right now.</p>`);
 
-  return head +
+  const stat = (icon, n, label, val) => `<button class="hc-stat ${f === val ? 'on' : ''}" data-filter="${k.filterKey}" data-val="${val}"><span class="hc-stat-ico">${icon}</span><b>${n}</b><small>${label}</small></button>`;
+  const stats = all.length + pending.length > 1 ? `<div class="hc-stats batch-stats">
+      ${stat(ICONS.leaf, all.length + pending.length, 'Total batches', 'all')}
+      ${stat(ICONS.jar, all.length - readyCount, k.infusingLabel, 'infusing')}
+      ${stat(ICONS.clock, readyCount, kind === 'salve' ? 'Done brewing' : 'Ready to strain', 'ready')}
+      ${stat(ICONS.bottle, pending.length, kind === 'salve' ? 'To tin &amp; label' : 'To bottle &amp; label', 'finish')}</div>` : '';
+  const search = all.length > 4 && f !== 'finish' ? `<div class="searchrow"><label class="search">${ICONS.search}<input type="search" id="batch-q" placeholder="Search ${kind === 'salve' ? 'salves' : 'tinctures'}…" value="${esc(ui.search.batches)}" aria-label="Search batches"></label></div>` : '';
+
+  return head + stats + search +
     chips(k.filterKey, [['all', `All (${all.length + pending.length})`], ['infusing', `${k.infusingLabel} (${all.length - readyCount})`], ['ready', `Ready (${readyCount})`],
       ...(pending.length ? [['finish', `${kind === 'salve' ? 'To tin' : 'To bottle'} &amp; label (${pending.length})`]] : [])]) +
     (kind === 'tincture' && all.length > 1 && f !== 'finish' ? `<div class="sortrow"><span>Sort</span>
@@ -2887,6 +2897,8 @@ function bindView() {
   if (invQ) invQ.oninput = () => { ui.search.inventory = invQ.value; rerenderKeepingFocus('#inv-q'); };
   const invT = $('#inv-type', v);
   if (invT) invT.onchange = () => { ui.filters.inventory = invT.value; render(); };
+  const batchQ = $('#batch-q', v);
+  if (batchQ) batchQ.oninput = () => { ui.search.batches = batchQ.value; rerenderKeepingFocus('#batch-q'); };
   const ingQ = $('#ing-q', v);
   if (ingQ) ingQ.oninput = () => { ui.search.ing = ingQ.value; rerenderKeepingFocus('#ing-q'); };
   v.querySelectorAll('[data-open-ing]').forEach(el => { el.onclick = () => ingredientDetail(el.dataset.openIng); });
