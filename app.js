@@ -981,7 +981,8 @@ function viewRecipe() {
       ${canEdit('recipes') ? '<button class="btn ghost" data-act="edit-recipe" style="min-height:40px">Edit</button>' : ''}</div>
     <div class="recipe-hero">${r.photo ? `<img class="hero-photo" src="${r.photo}" alt="">` : mountainArt()}
       <h1>${esc(r.name)}</h1><div class="kind">${TYPE_LABEL[r.type]}</div>
-      ${r.description ? `<p class="desc">${esc(r.description)}</p>` : ''}</div>
+      ${r.description ? `<p class="desc">${esc(r.description)}</p>` : ''}
+      ${stockFor(r.name) ? `<p class="recipe-stock"><span class="tag shop-tag ${stockFor(r.name).low ? 'low' : ''}">${stockFor(r.name).available} in Shopify</span></p>` : ''}</div>
     <div class="seg">${[['details', 'Details'], ['ingredients', 'Ingredients'], ['notes', 'Notes']].map(([v, l]) =>
       `<button data-rtab="${v}" aria-pressed="${t === v}">${l}</button>`).join('')}</div>
     ${body}
@@ -1077,6 +1078,12 @@ function recipeForm(existing, presetType = 'tincture') {
           </div>
         </div></div>
       <label class="field"><span>Type</span><select name="type">${Object.entries(TYPE_LABEL).map(([v, l]) => `<option value="${v}" ${r.type === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      ${shop.products.length ? `<label class="field"><span>Shopify product</span>
+        <select name="shopProduct">
+          <option value="">— Not linked —</option>
+          ${[...shop.products].sort((a, b) => a.title.localeCompare(b.title)).map(p => `<option value="${esc(p.product_id)}" ${p.product_id === linkedProductId(r.name) ? 'selected' : ''}>${esc(p.title)} · ${p.available} in stock</option>`).join('')}
+        </select>
+        <small>Shows this recipe's Shopify stock, and flags it when it runs low with nothing brewing.</small></label>` : ''}
       <label class="field"><span>Short description</span><input name="description" value="${esc(r.description)}" placeholder="What it's for"></label>
       <div class="field" id="infuse-days" ${r.type === 'tea' ? 'hidden' : ''}><span>Infuse time</span>
         <div class="two"><input type="number" name="amount" min="0" value="${days ? (useWeeks ? days / 7 : days) : ''}" inputmode="numeric">
@@ -1130,6 +1137,12 @@ function recipeForm(existing, presetType = 'tincture') {
         notes: form.notes.value.trim(),
         photo,
       };
+      // Shopify link: point the chosen product at this recipe's name (and let go of the old one).
+      if (form.shopProduct) {
+        const before = linkedProductId(r.name), chosen = form.shopProduct.value;
+        if (before && before !== chosen) saveShopLink(before, { match_name: null, ignored: false });
+        if (chosen && (chosen !== before || data.name !== r.name)) saveShopLink(chosen, { match_name: data.name, ignored: false });
+      }
       if (existing) Object.assign(existing, data);
       else { const id = uid(); state.recipes.push({ id, ...data }); ui.recipeId = id; ui.recipeTab = 'details'; }
       save(); closeSheet(); render();
@@ -1391,6 +1404,9 @@ function stockFor(name) {
   if (!list.length) return null;
   return { available: list.reduce((n, p) => n + p.available, 0), low: list.some(p => p.available <= p.low_at) };
 }
+// The Shopify product currently linked to a name (first one, if several), or ''.
+const linkedProductId = name => (name && shop.products.find(p => p.match_name && !p.ignored && sameName(p.match_name, name))?.product_id) || '';
+
 // Something on the way: infusing, ready, or strained and waiting to be bottled/labeled.
 const brewingFor = name => state.tinctures.some(b => sameName(b.name, name))
   || state.inventory.some(i => i.type === 'tincture' && !isComplete(i) && sameName(i.name, name));

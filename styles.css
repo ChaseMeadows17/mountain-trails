@@ -895,3 +895,4 @@ button { cursor: pointer; }
 .shop-ctrls select { min-height: 40px; border: 1px solid var(--line); border-radius: 8px; background: var(--parchment); padding: 0 8px; font-size: 15px; min-width: 0; }
 .lowat { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--walnut-2); white-space: nowrap; }
 .lowat input { width: 64px; min-height: 40px; text-align: center; border: 1px solid var(--line); border-radius: 8px; background: var(--parchment); font-size: 15px; }
+.recipe-stock { margin: -6px 0 12px; }
