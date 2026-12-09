@@ -390,7 +390,7 @@ function viewHomeCal() {
     ${recent.length ? `<section class="panel hc-recent">
       <div class="hc-sec"><h2>Recently finished</h2><button class="linkbtn" data-go="inventory">See all</button></div>
       ${recent.map(i => `<button class="rf-row" data-open-item="${i.id}">
-        <span class="rf-thumb">${inventoryArt(i.type)}</span>
+        <span class="rf-thumb">${i.photo ? `<img src="${i.photo}" alt="">` : inventoryArt(i.type)}</span>
         <span class="rf-text"><b>${esc(i.name)}</b><small>${i.qty != null ? `${i.qty} made` : TYPE_LABEL[i.type]}</small></span>
         <span class="rf-date">${shortDate(i.date)}</span></button>`).join('')}
     </section>` : ''}
@@ -580,7 +580,7 @@ function batchCard(kind, b) {
   }
 
   return `<button class="card" data-open-batch="${b.id}" data-kind="${kind}">
-    <div class="thumb">${kind === 'tincture' ? bottleArt(info.pct) : tinArt()}</div>
+    <div class="thumb">${b.photo ? `<img class="photo portrait" src="${b.photo}" alt="">` : kind === 'tincture' ? bottleArt(info.pct) : tinArt()}</div>
     <div>
       <h3>${esc(b.name)}</h3>
       ${batchSize(b) ? `<span class="tag size-tag">${batchSize(b)}</span>` : ''}
@@ -627,6 +627,7 @@ function batchForm(kind, existing, presetRecipeId) {
         <select name="recipeId"><option value="">— None —</option>
         ${recipes.map(r => `<option value="${r.id}" ${r.id === b.recipeId ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></label>` : ''}
       <label class="field"><span>Name</span><input name="name" required value="${esc(b.name)}" placeholder="${kind === 'tincture' ? 'e.g. Elderberry' : 'e.g. Calendula Salve'}"></label>
+      ${photoFieldHTML(b.photo)}
       ${kind === 'tincture' ? `<div class="field" id="size-field"><span>Batch size</span>
         <div class="size-picks">${SIZE_PICKS.map(v => `<button type="button" class="chip" data-size="${v}" aria-pressed="${b.batchAmount === v && (b.batchUnit || 'gal') === 'gal'}">${fmtQty(v)} gal</button>`).join('')}</div>
         <div class="two"><input type="number" name="batchAmount" min="0" step="any" inputmode="decimal" placeholder="Other amount" value="${b.batchAmount ?? ''}">
@@ -641,6 +642,7 @@ function batchForm(kind, existing, presetRecipeId) {
       <button class="btn block" type="submit">${existing ? 'Save changes' : (kind === 'tincture' ? 'Start infusing' : 'Start batch')}</button>
     </form>`, sheet => {
     const form = $('#bf', sheet);
+    const getPhoto = bindPhotoField(sheet, b.photo);
     const calc = () => {
       const n = Number(form.amount.value) * Number(form.unit.value);
       $('#calc', sheet).textContent = form.start.value && n > 0 ? `Ready on ${fmtDate(addDays(form.start.value, n))}` : '';
@@ -673,6 +675,7 @@ function batchForm(kind, existing, presetRecipeId) {
         ready: addDays(form.start.value, n),
         notes: form.notes.value.trim(),
         recipeId: form.recipeId ? form.recipeId.value : '',
+        photo: getPhoto(),
       };
       if (form.batchAmount) {
         const amt = Number(form.batchAmount.value);
@@ -700,7 +703,7 @@ function batchDetail(kind, id) {
   openSheet(`
     <div class="sheet-head"><h2>${esc(b.name)}</h2><button class="iconbtn" data-close aria-label="Close">${ICONS.close}</button></div>
     <div class="detail-bottle">
-      ${kind === 'tincture' ? bottleArt(info.pct) : tinArt()}
+      ${b.photo ? `<img class="detail-photo" src="${b.photo}" alt="">` : kind === 'tincture' ? bottleArt(info.pct) : tinArt()}
       <div>
         <div class="big-left">${leftText(info)}</div>
         <div class="progress"><div class="bar ${info.ready ? 'ready' : ''}"><i style="width:${info.pct}%"></i></div><span class="pct">${info.pct}%</span></div>
@@ -751,7 +754,7 @@ const inFinished = i => isComplete(i) || !TAB_FOR_TYPE[i.type];
 // A strained/poured/blended batch card, with its Bottled and Labeled buttons.
 function finishedCard(i) {
   return `<div class="card" data-open-item="${i.id}" role="button" tabindex="0">
-    <div class="thumb">${inventoryArt(i.type)}</div>
+    <div class="thumb">${i.photo ? `<img class="photo portrait" src="${i.photo}" alt="">` : inventoryArt(i.type)}</div>
     <div><h3>${esc(i.name)}</h3>
       <p class="meta">${i.type === 'salve' ? 'Poured' : i.type === 'tea' ? 'Blended' : i.type === 'tincture' ? 'Strained' : 'Made'} ${fmtDate(i.date)}${i.started ? `<br>Started ${fmtDate(i.started)}` : ''}${batchSize(i) ? `<br>From a ${batchSize(i)} batch` : ''}</p>
       ${i.size ? `<span class="tag">${esc(i.size)}</span>` : ''}</div>
@@ -811,7 +814,7 @@ function finishForm(kind, b) {
         id: uid(), type: kind, name: f.name.value.trim(), size: f.size.value.trim(),
         qty: f.qty.value === '' ? null : Math.max(0, Number(f.qty.value)), date: f.date.value,
         started: b.start, notes: b.notes || '',
-        batchAmount: b.batchAmount || null, batchUnit: b.batchUnit || null,
+        batchAmount: b.batchAmount || null, batchUnit: b.batchUnit || null, photo: b.photo || '',
         bottled: checkValue(f.bottled.checked), labeled: checkValue(f.labeled.checked),
       });
       const list = KIND[kind].list;
@@ -856,6 +859,7 @@ function itemForm(existing, preset = {}) {
     <div class="sheet-head"><h2>${!canEdit('inventory') ? 'Finished batch' : existing ? 'Edit finished batch' : 'Add finished batch'}</h2><button class="iconbtn" data-close aria-label="Close">${ICONS.close}</button></div>
     <form id="if">
       <label class="field"><span>Name</span><input name="name" required value="${esc(i.name)}"></label>
+      ${photoFieldHTML(i.photo)}
       <div class="two">
         <label class="field"><span>Type</span><select name="type">${Object.entries(TYPE_LABEL).map(([v, l]) => `<option value="${v}" ${i.type === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
         <label class="field"><span>How many made</span><input type="number" name="qty" min="0" value="${i.qty ?? ''}" inputmode="numeric" placeholder="Optional"></label>
@@ -871,6 +875,7 @@ function itemForm(existing, preset = {}) {
       ${existing ? '<button class="btn danger block" type="button" data-delete style="margin-top:10px">Delete</button>' : ''}
     </form>`, sheet => {
     const form = $('#if', sheet);
+    const getPhoto = canEdit('inventory') ? bindPhotoField(sheet, i.photo) : () => i.photo;
     if (!canEdit('inventory')) { // viewers can look but not change
       $$('input, select, textarea', form).forEach(el => { el.disabled = true; });
       $$('button', form).forEach(el => el.remove());
@@ -883,6 +888,7 @@ function itemForm(existing, preset = {}) {
         qty: form.qty.value === '' ? null : Math.max(0, Number(form.qty.value)),
         size: form.size.value.trim(), started: form.started.value, date: form.date.value, notes: form.notes.value.trim(),
         bottled: checkValue(form.bottled.checked, i.bottled), labeled: checkValue(form.labeled.checked, i.labeled),
+        photo: getPhoto(),
       };
       if (existing) Object.assign(existing, data); else state.inventory.push({ id: uid(), ...data });
       save(); closeSheet(); render();
@@ -964,6 +970,53 @@ function viewRecipe() {
     ${body}
     ${isTea && canEdit('inventory') ? `<button class="btn block" data-act="log-tea">${ICONS.plus}Log a batch of this tea</button>` : ''}
     ${canBatch && canEdit(r.type === 'salve' ? 'salves' : 'tinctures') ? `<button class="btn block" data-act="batch-from-recipe">${ICONS.plus}Start a ${r.type === 'salve' ? 'salve batch' : 'tincture'} from this recipe</button>` : ''}`;
+}
+
+// Center-crops a picture to w×h (portrait 3:4 for batch cards) as a small JPEG.
+function cropPhoto(file, w = 300, h = 400) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      const scale = Math.max(w / img.naturalWidth, h / img.naturalHeight);
+      const sw = w / scale, sh = h / scale;
+      const c = document.createElement('canvas');
+      c.width = w; c.height = h;
+      c.getContext('2d').drawImage(img, (img.naturalWidth - sw) / 2, (img.naturalHeight - sh) / 2, sw, sh, 0, 0, w, h);
+      URL.revokeObjectURL(url);
+      resolve(c.toDataURL('image/jpeg', 0.78));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('bad image')); };
+    img.src = url;
+  });
+}
+
+// Photo picker used by the batch and finished forms. Returns a getter for the chosen photo.
+function photoFieldHTML(photo) {
+  return `<div class="field"><span>Photo (optional)</span>
+    <div class="photo-pick">
+      <div class="photo-prev portrait" data-photo-prev>${photo ? `<img src="${photo}" alt="">` : ICONS.bottle}</div>
+      <div class="photo-btns">
+        <label class="btn ghost"><span data-photo-label>${photo ? 'Change photo' : 'Add photo'}</span><input type="file" accept="image/*" data-photo-in hidden></label>
+        <button type="button" class="btn danger" data-photo-rm ${photo ? '' : 'hidden'}>Remove</button>
+      </div>
+    </div></div>`;
+}
+function bindPhotoField(sheet, initial) {
+  let photo = initial || '';
+  const show = () => {
+    $('[data-photo-prev]', sheet).innerHTML = photo ? `<img src="${photo}" alt="">` : ICONS.bottle;
+    $('[data-photo-rm]', sheet).hidden = !photo;
+    $('[data-photo-label]', sheet).textContent = photo ? 'Change photo' : 'Add photo';
+  };
+  $('[data-photo-in]', sheet).onchange = async e => {
+    const file = e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    try { photo = await cropPhoto(file); show(); } catch (err) { toast('Couldn\'t open that picture. Try a different one.'); }
+  };
+  $('[data-photo-rm]', sheet).onclick = () => { photo = ''; show(); };
+  return () => photo;
 }
 
 // Center-crops a picture to a small square JPEG so many recipes fit in phone storage.
@@ -1242,6 +1295,7 @@ async function pullChanges() {
     const { data, error } = await sb.from(TABLE).select('collection,id,data').eq('studio_id', member.studioId).limit(5000);
     if (error) throw error;
     if (pendingChanges().count) return; // she edited something mid-download; next sync catches up
+    if ($('#sheet-root').firstChild) { heldWhileEditing = true; return; } // a form is open; catch up when it closes
     const fresh = Object.fromEntries(COLLECTIONS.map(c => [c, []]));
     for (const row of data) if (fresh[row.collection]) fresh[row.collection].push(row.data);
     // Nothing new from the studio: leave the screen alone (redrawing every minute looks like a flicker).
@@ -1259,6 +1313,57 @@ async function pullChanges() {
   } catch (e) {
     setSyncState(navigator.onLine ? 'error' : 'offline');
   }
+}
+
+/* ---------- Live updates (Supabase Realtime) ---------- */
+
+// Every open app listens for changes to the studio's items and applies them the moment
+// they happen. Only the changed item travels, not the whole studio.
+let liveChannel = null;
+let heldWhileEditing = false; // a change arrived while a form was open
+
+function startLive() {
+  if (!sb || !session || !member || liveChannel) return;
+  const studio = member.studioId;
+  liveChannel = sb.channel(`studio-${studio}`)
+    .on('postgres_changes', { event: '*', schema: 'public', table: TABLE, filter: `studio_id=eq.${studio}` }, applyLive)
+    // Deletes can't be filtered by Realtime, so take them all and check the studio here.
+    .on('postgres_changes', { event: 'DELETE', schema: 'public', table: TABLE }, applyLive)
+    .subscribe(status => {
+      // On first connect and after any reconnect, catch up on anything missed.
+      if (status === 'SUBSCRIBED') pullChanges();
+    });
+}
+
+function stopLive() {
+  if (liveChannel) { sb?.removeChannel(liveChannel); liveChannel = null; }
+}
+
+function applyLive(payload) {
+  if (!member) return;
+  const row = payload.eventType === 'DELETE' ? payload.old : payload.new;
+  if (!row || (row.studio_id && row.studio_id !== member.studioId) || !COLLECTIONS.includes(row.collection)) return;
+  // Someone is mid-form: swapping data under an open form could lose their edits.
+  if ($('#sheet-root').firstChild) { heldWhileEditing = true; return; }
+  const key = `${row.collection}/${row.id}`;
+  const synced = loadSynced();
+  const list = state[row.collection];
+  const idx = list.findIndex(x => x.id === row.id);
+  // This phone has its own unsaved change to the same item: it uploads next and wins.
+  if (idx >= 0 && synced[key] !== hash(JSON.stringify(list[idx]))) return;
+  if (payload.eventType === 'DELETE') {
+    if (idx < 0) return;
+    list.splice(idx, 1);
+    delete synced[key];
+  } else {
+    const h = hash(JSON.stringify(row.data));
+    if (idx >= 0 && synced[key] === h) return; // our own change coming back
+    if (idx >= 0) list[idx] = row.data; else list.push(row.data);
+    synced[key] = h;
+  }
+  storeSynced(synced);
+  try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) { /* cache only */ }
+  if (!document.activeElement?.matches('input, textarea, select')) render();
 }
 
 /* ---------- Sign in ---------- */
@@ -1323,6 +1428,7 @@ async function signOut() {
   if (pendingChanges().count && !confirm('Some changes haven\'t uploaded yet and will be lost if you sign out. Sign out anyway?')) return;
   if (!confirm('Sign out of the app on this phone?')) return;
   await unsubscribePush(); // stop this phone getting the studio's reminders
+  stopLive();
   await sb?.auth.signOut();
   localStorage.removeItem(STORE_KEY);
   localStorage.removeItem(SYNCED_KEY);
@@ -1353,6 +1459,7 @@ async function loadMembership() {
 }
 
 function showNotMember() {
+  stopLive();
   document.body.classList.add('signed-out');
   $('#view').innerHTML = `
     <div class="signin">
@@ -1374,6 +1481,7 @@ async function enterApp() {
   render();
   setTimeout(checkReminders, 600);
   pullChanges();
+  startLive();
   // Phones can get a new push address after updates; re-register quietly.
   if (state.settings.notifications && 'Notification' in window && Notification.permission === 'granted') subscribePush();
 }
@@ -1525,6 +1633,7 @@ function openSheet(html, mount) {
 function closeSheet() {
   $('#sheet-root').innerHTML = '';
   document.body.style.overflow = '';
+  if (heldWhileEditing) { heldWhileEditing = false; setTimeout(pullChanges, 50); }
 }
 
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('#sheet-root').firstChild) closeSheet(); });
@@ -1783,7 +1892,19 @@ function showWelcome() {
 $$('.ti').forEach(el => { el.innerHTML = ICONS[el.dataset.icon]; });
 $$('.tabbar button, .sidebar [data-tab]').forEach(b => b.addEventListener('click', () => { closeSheet(); go(b.dataset.tab); }));
 
+// Supabase email links that expired come back as "#error=...otp_expired..." in the address.
+function tidyAuthError() {
+  if (!/[#&]error=/.test(location.hash)) return;
+  const p = new URLSearchParams(location.hash.slice(1));
+  history.replaceState(null, '', location.pathname + location.search);
+  const expired = p.get('error_code') === 'otp_expired';
+  setTimeout(() => toast(expired
+    ? 'That email link has expired. Sign in with your password, or ask an owner for a new link.'
+    : 'That email link didn\'t work. Sign in with your password instead.', 7000), 1800);
+}
+
 async function boot() {
+  tidyAuthError();
   if (sb) {
     const { data } = await sb.auth.getSession();
     session = data.session;
@@ -1827,10 +1948,10 @@ document.addEventListener('visibilitychange', () => {
   pullChanges();
 });
 window.addEventListener('online', () => pullChanges());
-// Others in the studio may be making changes too; check every minute while the app is open.
+// Live updates handle changes instantly; this is a safety net in case the connection dropped quietly.
 setInterval(() => {
-  if (document.visibilityState === 'visible' && !document.body.classList.contains('signed-out')) loadMembership().then(m => m ? pullChanges() : showNotMember());
-}, 60 * 1000);
+  if (document.visibilityState === 'visible' && !document.body.classList.contains('signed-out')) loadMembership().then(m => m ? (startLive(), pullChanges()) : showNotMember());
+}, 5 * 60 * 1000);
 
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   navigator.serviceWorker.register('sw.js').catch(() => {});

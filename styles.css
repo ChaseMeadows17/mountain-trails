@@ -844,3 +844,11 @@ button { cursor: pointer; }
 .size-tag { margin: 3px 0 0; }
 .tl2-gal { color: var(--walnut-2); font-size: 12.5px; white-space: nowrap; }
 .kv .linkbtn { padding: 0; }
+
+/* Photos on batch and finished cards (portrait 3:4) */
+.card .thumb .photo.portrait { width: 64px; height: 86px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); box-shadow: 0 1px 3px rgba(62,47,31,.15); }
+.card .thumb:has(.portrait) { height: auto; }
+.detail-bottle > .detail-photo { width: 90px; height: 120px; object-fit: cover; border-radius: 10px; border: 1px solid var(--line); box-shadow: 0 2px 6px rgba(62,47,31,.18); }
+.photo-prev.portrait { width: 66px; height: 88px; }
+.photo-prev.portrait svg { width: 30px; height: 30px; color: var(--sage); }
+.rf-thumb img { width: 36px; height: 48px; object-fit: cover; border-radius: 6px; border: 1px solid var(--line); }
