@@ -327,7 +327,6 @@ function viewHomeCal() {
     toBottle.length ? [ICONS.bottle, `Bottle ${toBottle.length} ${batchWord(toBottle.length)}`, goAttrs(tabFor(toBottle), 'finish')] : null,
     toLabel.length ? [ICONS.tag, `Label ${toLabel.length} ${batchWord(toLabel.length)}`, goAttrs(tabFor(toLabel), 'finish')] : null,
     shakeNeed ? [ICONS.bottle, `Shake ${plural(shakeNeed, 'jar')}`, 'data-go="infusing"'] : null,
-    ...lowNothingBrewing().map(x => [ICONS.leaf, `${x.name} is low (${x.available} left) · nothing brewing`, `data-act="brew-low" data-name="${esc(x.name)}"`]),
   ].filter(Boolean);
 
   // Coming up: grouped by ready date.
@@ -348,7 +347,8 @@ function viewHomeCal() {
   const recent = state.inventory.filter(isComplete).sort((a, z) => (z.date || '').localeCompare(a.date || '')).slice(0, 3);
   const saying = HOME_SAYINGS[Math.floor(Date.now() / 864e5) % HOME_SAYINGS.length];
 
-  return `<div class="hc ${todo.length ? '' : 'no-today'}">
+  const lowCard = lowStockCard('hc-low');
+  return `<div class="hc ${todo.length ? '' : 'no-today'} ${lowCard ? 'has-low' : ''}">
     <header class="hc-head">
       <span class="hc-sprig left" aria-hidden="true">${sprigArt('lavender', 70, 90)}</span>
       <span class="hc-sprig right" aria-hidden="true">${sprigArt('chamomile', 70, 90)}</span>
@@ -369,6 +369,8 @@ function viewHomeCal() {
       </div>
       <div class="wk">${days}</div>
     </section>
+
+    ${lowCard}
 
     <aside class="panel hc-quote" aria-label="Saying of the day">
       <p>${saying}</p>
@@ -464,10 +466,6 @@ function viewHome() {
         <span class="hico">${ICONS.bottle}</span>
         <span><b>Shake ${plural(shakeNeed, 'jar')}</b><small>Daily shake</small></span>
         <span class="chev">${ICONS.chev}</span></button>` : '',
-    ...lowNothingBrewing().map(x => `<button class="hrow" data-act="brew-low" data-name="${esc(x.name)}">
-        <span class="hico todo">${ICONS.leaf}</span>
-        <span><b>${esc(x.name)} is low</b><small>${x.available} left in Shopify · nothing brewing</small></span>
-        <span class="chev">${ICONS.chev}</span></button>`),
     todos,
   ].join('');
 
@@ -504,6 +502,7 @@ function viewHome() {
       ${tile(state.salves.length, 'Salves', 'salves')}
       ${tile(finishedMonth, 'Made this month', 'inventory')}
     </div>
+    ${lowStockCard('classic-low')}
 
     <div class="home-grid">
     ${attention ? `<section class="panel att">
@@ -1460,6 +1459,61 @@ const linkedProductId = name => (name && shop.products.find(p => p.match_name &&
 // Something on the way: infusing, ready, or strained and waiting to be bottled/labeled.
 const brewingFor = name => state.tinctures.some(b => sameName(b.name, name))
   || state.inventory.some(i => i.type === 'tincture' && !isComplete(i) && sameName(i.name, name));
+
+// Every linked product at/below its alert number, with what's on the way for it.
+//   none:    nothing brewing (needs a batch)
+//   brewing: a jar is infusing (or ready) — soonest one shown
+//   bottle / label: strained and waiting to be bottled / labeled
+function lowStockList() {
+  const out = new Map();
+  for (const p of shop.products) {
+    if (!p.match_name || p.ignored || (p.status && p.status !== 'ACTIVE')) continue;
+    const key = shopNorm(p.match_name);
+    if (out.has(key)) continue;
+    const s = stockFor(p.match_name);
+    if (!s?.low) continue;
+    const jars = state.tinctures.filter(b => sameName(b.name, p.match_name)).sort((a, b) => a.ready.localeCompare(b.ready));
+    const waiting = state.inventory.filter(i => i.type === 'tincture' && !isComplete(i) && sameName(i.name, p.match_name));
+    const entry = { name: p.match_name, available: s.available };
+    if (jars.length) Object.assign(entry, { state: 'brewing', batch: jars[0], more: jars.length - 1 });
+    else if (waiting.length) Object.assign(entry, { state: waiting.some(needsBottling) ? 'bottle' : 'label' });
+    else entry.state = 'none';
+    out.set(key, entry);
+  }
+  const order = { none: 0, bottle: 1, label: 2, brewing: 3 };
+  return [...out.values()].sort((a, b) => order[a.state] - order[b.state] || a.available - b.available);
+}
+
+// The "Low stock" card shown on Home (only when something is low).
+function lowStockCard(cls = '') {
+  const list = lowStockList();
+  if (!list.length) return '';
+  const rows = list.map(x => {
+    let status, attrs, action = `<span class="chev">${ICONS.chev}</span>`;
+    if (x.state === 'brewing') {
+      const info = batchInfo(x.batch);
+      const when = info.ready ? 'ready now' : `ready ${parseDate(x.batch.ready).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })} (${info.left === 1 ? '1 day' : `${info.left} days`})`;
+      status = `brewing${batchSize(x.batch) ? ` ${batchSize(x.batch)}` : ''}, ${when}${x.more ? ` · +${x.more} more` : ''}`;
+      attrs = `data-open-batch="${x.batch.id}" data-kind="tincture"`;
+    } else if (x.state === 'bottle' || x.state === 'label') {
+      status = x.state === 'bottle' ? 'strained, waiting to bottle' : 'bottled, waiting to label';
+      attrs = 'data-go="infusing" data-go-filter="finish"';
+    } else {
+      status = 'nothing brewing';
+      attrs = `data-act="brew-low" data-name="${esc(x.name)}"`;
+      if (canEdit('tinctures')) action = '<span class="low-start">Start a batch</span>';
+    }
+    return `<button class="low-row ${x.state}" ${attrs}>
+      <span class="low-dot" aria-hidden="true"></span>
+      <span class="low-text"><b>${esc(x.name)}</b><small><span class="low-left">${x.available} left</span> · ${esc(status)}</small></span>
+      ${action}</button>`;
+  }).join('');
+  const needs = list.filter(x => x.state === 'none').length;
+  return `<section class="panel low-card ${cls}">
+    <div class="hc-sec"><h2>Low stock <span class="low-count ${needs ? 'urgent' : ''}">${list.length}</span></h2><button class="linkbtn" data-go="alerts">Alert settings</button></div>
+    ${rows}
+  </section>`;
+}
 
 function lowNothingBrewing() {
   const out = new Map();

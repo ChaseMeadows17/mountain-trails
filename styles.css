@@ -687,6 +687,10 @@ button { cursor: pointer; }
       "today coming recent";
   }
   .hc.no-today { grid-template-areas: "head head actions" "cal cal quote" "stats stats stats" "coming coming recent"; }
+  .hc.has-low { grid-template-areas: "head head actions" "cal cal quote" "low low low" "stats stats stats" "today coming recent"; }
+  .hc.has-low.no-today { grid-template-areas: "head head actions" "cal cal quote" "low low low" "stats stats stats" "coming coming recent"; }
+  .hc-low { grid-area: low; }
+  .hc-low .low-row { display: inline-grid; width: calc(50% - 8px); vertical-align: top; border-top: 0; margin-right: 12px; }
   .hc .panel, .hc-stats, .hc-actions { margin-bottom: 0; }
   .hc-head { grid-area: head; text-align: left; margin: 0; padding: 0; align-self: center; }
   .hc-sprig, .hc-logo, .hc-head .gear { display: none; }
@@ -925,3 +929,24 @@ button { cursor: pointer; }
 .shop-link span { font-weight: 600; }
 .shop-link.low { color: #9A6420; }
 .shop-link.none { color: var(--walnut-2); opacity: .75; font-style: italic; }
+
+/* Low stock card */
+.low-card { border-color: var(--amber); }
+.low-card h2 { display: flex; align-items: center; gap: 8px; }
+.low-count { font-family: var(--serif-body); font-size: 13px; font-weight: 600; padding: 1px 9px; border-radius: 999px; background: var(--amber-soft); color: var(--walnut); }
+.low-count.urgent { background: var(--berry); color: var(--parchment); }
+.low-row {
+  display: grid; grid-template-columns: 14px 1fr auto; gap: 10px; align-items: center;
+  width: 100%; text-align: left; background: none; border: 0; border-top: 1px dotted var(--line); padding: 10px 0; min-height: 54px;
+}
+.hc-sec + .low-row { border-top: 0; }
+.low-dot { width: 12px; height: 12px; border-radius: 50%; background: var(--amber); }
+.low-row.none .low-dot { background: var(--berry); }
+.low-row.brewing .low-dot { background: var(--sage); }
+.low-text b { display: block; font-family: var(--serif-head); font-size: 18px; font-weight: 600; line-height: 1.15; }
+.low-text small { display: block; font-size: 13px; color: var(--walnut-2); }
+.low-row.none .low-left { color: var(--berry); font-weight: 600; }
+.low-row:not(.none) .low-left { color: #9A6420; font-weight: 600; }
+.low-start { font-size: 13px; font-weight: 600; color: var(--parchment); background: var(--forest); border-radius: 8px; padding: 6px 10px; white-space: nowrap; }
+.low-row .chev { width: 18px; height: 18px; color: var(--walnut-2); }
+.classic-low { margin-bottom: 14px; }
