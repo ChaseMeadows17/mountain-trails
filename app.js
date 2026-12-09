@@ -647,7 +647,7 @@ function batchForm(kind, existing, presetRecipeId, presetName) {
         <div class="size-picks">${SIZE_PICKS.map(v => `<button type="button" class="chip" data-size="${v}" aria-pressed="${b.batchAmount === v && (b.batchUnit || 'gal') === 'gal'}">${fmtQty(v)} gal</button>`).join('')}</div>
         <div class="two"><input type="number" name="batchAmount" min="0" step="any" inputmode="decimal" placeholder="Other amount" value="${b.batchAmount ?? ''}">
           <select name="batchUnit">${['gal', 'qt', 'oz'].map(u => `<option value="${u}" ${(b.batchUnit || 'gal') === u ? 'selected' : ''}>${u === 'gal' ? 'gallons' : u === 'qt' ? 'quarts' : 'ounces'}</option>`).join('')}</select></div></div>` : ''}
-      <label class="field"><span>${k.liquid}</span><input name="liquid" value="${esc(b.liquid)}" placeholder="${k.liquidHint}"></label>
+      ${kind === 'tincture' ? '' : `<label class="field"><span>${k.liquid}</span><input name="liquid" value="${esc(b.liquid)}" placeholder="${k.liquidHint}"></label>`}
       <label class="field"><span>${kind === 'tincture' ? 'Start date' : 'Oil start date'}</span><input type="date" name="start" required value="${b.start}"></label>
       <div class="field"><span>${kind === 'tincture' ? 'Infuse for' : 'Oil infuses for'}</span>
         <div class="two"><input type="number" name="amount" min="1" max="730" required value="${useWeeks ? days / 7 : days}" inputmode="numeric">
@@ -687,7 +687,7 @@ function batchForm(kind, existing, presetRecipeId, presetName) {
       const n = Number(form.amount.value) * Number(form.unit.value);
       const data = {
         name: form.name.value.trim(),
-        liquid: form.liquid.value.trim(),
+        liquid: form.liquid ? form.liquid.value.trim() : (b.liquid || ''),
         start: form.start.value,
         ready: addDays(form.start.value, n),
         notes: form.notes.value.trim(),
@@ -732,7 +732,7 @@ function batchDetail(kind, id) {
       <dt>Ready</dt><dd>${fmtDate(b.ready)}</dd>
       <dt>Steep time</dt><dd>${fmtDuration(info.total)}</dd>
       ${kind === 'tincture' ? `<dt>Batch size</dt><dd>${batchSize(b) || (canEdit(k.list) ? '<button class="linkbtn" data-add-size>Add batch size</button>' : 'Not set')}</dd>` : ''}
-      ${b.liquid ? `<dt>${k.liquid}</dt><dd>${esc(b.liquid)}</dd>` : ''}
+      ${b.liquid && kind !== 'tincture' ? `<dt>${k.liquid}</dt><dd>${esc(b.liquid)}</dd>` : ''}
       ${recipe ? `<dt>Recipe</dt><dd>${esc(recipe.name)}</dd>` : ''}
     </dl>
     ${b.notes ? `<div class="note-box">${esc(b.notes)}</div>` : ''}
@@ -1012,8 +1012,7 @@ function viewRecipe() {
   let body = '';
   if (t === 'details') {
     body = `<div class="facts">
-        <div class="fact">${ICONS.clock}<div><small>${isTea ? 'Brew time' : r.type === 'salve' ? 'Oil infuse time' : 'Infuse time'}</small><b>${esc(r.infuseText || fmtDuration(r.infuseDays))}</b></div></div>
-        <div class="fact">${isTea ? ICONS.tea : ICONS.bottle}<div><small>${isTea ? 'Makes' : 'Yield'}</small><b>${esc(r.yield || '—')}</b></div></div>
+        <div class="fact">${ICONS.clock}<div><small>${isTea ? 'Brew time' : r.type === 'salve' ? 'Oil infuse time' : 'Infuse time'}</small><b>${esc((isTea && r.infuseText) || fmtDuration(r.infuseDays))}</b></div></div>
       </div>
       ${r.steps.length ? `<h2 class="section-h">Steps</h2><ol class="steps">${r.steps.map(s => `<li><span>${esc(s)}</span></li>`).join('')}</ol>` : ''}`;
   } else if (t === 'ingredients') {
@@ -1136,8 +1135,7 @@ function recipeForm(existing, presetType = 'tincture') {
         <div class="two"><input type="number" name="amount" min="0" value="${days ? (useWeeks ? days / 7 : days) : ''}" inputmode="numeric">
         <select name="unit"><option value="7" ${useWeeks ? 'selected' : ''}>weeks</option><option value="1" ${useWeeks ? '' : 'selected'}>days</option></select></div>
         <small>Used as the default countdown when you start a batch.</small></div>
-      <label class="field"><span id="time-label">${r.type === 'tea' ? 'Brew time' : 'Infuse time as written (optional)'}</span><input name="infuseText" value="${esc(r.infuseText)}" placeholder="${r.type === 'tea' ? 'e.g. 5 min at 200°F' : 'e.g. 4–6 weeks'}"></label>
-      <label class="field"><span>Yield</span><input name="yield" value="${esc(r.yield)}" placeholder="e.g. ~2 (60 ml) bottles"></label>
+      <label class="field" id="brew-time" ${r.type === 'tea' ? '' : 'hidden'}><span>Brew time</span><input name="infuseText" value="${esc(r.infuseText)}" placeholder="${r.type === 'tea' ? 'e.g. 5 min at 200°F' : 'e.g. 4–6 weeks'}"></label>
       <div class="field"><span>Ingredients &amp; ratios</span><div id="ings">${(r.ingredients.length ? r.ingredients : [{ name: '', amount: '' }]).map(ingRow).join('')}</div>
         <button type="button" class="btn ghost" data-add-ing>${ICONS.plus}Add ingredient</button></div>
       <label class="field"><span>Steps</span><textarea name="steps" rows="5" placeholder="One step per line">${esc(r.steps.join('\n'))}</textarea></label>
@@ -1151,8 +1149,7 @@ function recipeForm(existing, presetType = 'tincture') {
     form.type.addEventListener('change', () => {
       const tea = form.type.value === 'tea';
       $('#infuse-days', sheet).hidden = tea;
-      $('#time-label', sheet).textContent = tea ? 'Brew time' : 'Infuse time as written (optional)';
-      form.infuseText.placeholder = tea ? 'e.g. 5 min at 200°F' : 'e.g. 4–6 weeks';
+      $('#brew-time', sheet).hidden = !tea;
     });
     $('[data-add-ing]', sheet).onclick = () => { ings.insertAdjacentHTML('beforeend', ingRow()); ings.lastElementChild.querySelector('input').focus(); };
     ings.addEventListener('click', e => { const rm = e.target.closest('[data-rm]'); if (rm) rm.parentElement.remove(); });
@@ -1177,8 +1174,8 @@ function recipeForm(existing, presetType = 'tincture') {
         type: form.type.value,
         description: form.description.value.trim(),
         infuseDays: form.type.value === 'tea' ? 0 : (Number(form.amount.value) || 0) * Number(form.unit.value),
-        infuseText: form.infuseText.value.trim(),
-        yield: form.yield.value.trim(),
+        infuseText: form.type.value === 'tea' ? form.infuseText.value.trim() : '',
+        yield: r.yield || '',
         ingredients: $$('.ingrow', ings).map(row => ({ name: $('[data-ing=name]', row).value.trim(), amount: $('[data-ing=amount]', row).value.trim() })).filter(i => i.name),
         steps: form.steps.value.split('\n').map(s => s.trim()).filter(Boolean),
         notes: form.notes.value.trim(),
