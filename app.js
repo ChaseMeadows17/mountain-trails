@@ -36,9 +36,9 @@ applyTheme();
 
 // Look: the original Parchment look is the default; "mountain" is the Mountain Apothecary palette (this device only).
 function applyTheme() {
-  const m = state.settings.theme === 'mountain';
-  document.documentElement.dataset.theme = m ? 'mountain' : 'parchment';
-  document.querySelector('meta[name=theme-color]')?.setAttribute('content', m ? '#243C30' : '#2E4B32');
+  const t = ['mountain', 'dusk'].includes(state.settings.theme) ? state.settings.theme : 'parchment';
+  document.documentElement.dataset.theme = t;
+  document.querySelector('meta[name=theme-color]')?.setAttribute('content', { parchment: '#2E4B32', mountain: '#243C30', dusk: '#262E29' }[t]);
 }
 
 // An old emailed link leaves "#error=...otp_expired" in the address. The sign-in library
@@ -1875,10 +1875,11 @@ function viewSettings() {
         <button class="btn ghost" data-act="shop-links" style="min-height:40px">Open</button></div>
     </section>` : ''}
     <section class="group"><h2>App</h2>
-      <div class="row"><div class="label">Look<small>The original Parchment, or the Mountain Apothecary colors. Just changes this device.</small></div>
+      <div class="row"><div class="label">Look<small>Parchment, Mountain colors, or the softer dark Forest dusk. Just changes this device.</small></div>
         <select id="theme" class="name-input" aria-label="Look">
-          <option value="parchment" ${s.theme !== 'mountain' ? 'selected' : ''}>Parchment</option>
+          <option value="parchment" ${!['mountain', 'dusk'].includes(s.theme) ? 'selected' : ''}>Parchment</option>
           <option value="mountain" ${s.theme === 'mountain' ? 'selected' : ''}>Mountain</option>
+          <option value="dusk" ${s.theme === 'dusk' ? 'selected' : ''}>Forest dusk</option>
         </select></div>
       <div class="row"><div class="label">Home style<small>Calendar (this week at a glance) or the classic Home. Just changes this device.</small></div>
         <select id="home-style" class="name-input" aria-label="Home style">

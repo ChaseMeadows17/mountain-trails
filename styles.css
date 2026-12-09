@@ -1108,3 +1108,62 @@ html[data-theme="mountain"] .welcome.evening { background: radial-gradient(ellip
   html[data-theme="mountain"] .side-foot { border-top-color: rgba(163,173,145,.3); }
   html[data-theme="mountain"] #side-user, html[data-theme="mountain"] #side-user small { color: #DDE1D5; }
 }
+
+/* ===== Forest dusk look (Settings → App → Look): a muted dark green, gentle on the eyes. ===== */
+html[data-theme="dusk"] {
+  --parchment: #2C3530;
+  --parchment-2: #262E29;
+  --parchment-3: #4A554D;
+  --card: #36413A;
+  --sage: #A3B98A;
+  --forest: #A3B98A;
+  --forest-2: #8FA676;
+  --forest-ink: #B9CD9F;
+  --amber: #D2A15A;
+  --amber-soft: #5A4A30;
+  --walnut: #EDEAE0;
+  --walnut-2: #B8BCB1;
+  --berry: #D4776B;
+  --berry-soft: #8A5049;
+  --line: #4A564E;
+  --on-dark: #1F2A22;
+  color-scheme: dark;
+}
+html[data-theme="dusk"] body { background: #232A25; }
+html[data-theme="dusk"] #app { background: var(--parchment); box-shadow: 0 0 40px rgba(0,0,0,.35); }
+html[data-theme="dusk"] .sheet { background: #313B35; }
+html[data-theme="dusk"] .scrim { background: rgba(10,14,11,.55); }
+html[data-theme="dusk"] .side-logo, html[data-theme="dusk"] .home-logo, html[data-theme="dusk"] .hc-logo,
+html[data-theme="dusk"] .pin-logo, html[data-theme="dusk"] .w-logo { filter: invert(1) hue-rotate(180deg) brightness(.92); }
+html[data-theme="dusk"] .rule { background: linear-gradient(#4A564E, #4A564E) 0 4px / 100% 1px no-repeat; }
+
+/* Cards: one soft border */
+html[data-theme="dusk"] .card, html[data-theme="dusk"] .tile, html[data-theme="dusk"] .hc-stat,
+html[data-theme="dusk"] .panel, html[data-theme="dusk"] .today-card { box-shadow: 0 2px 8px rgba(0,0,0,.18); }
+html[data-theme="dusk"] .card:hover { border-color: var(--sage); box-shadow: 0 6px 16px rgba(0,0,0,.25); }
+html[data-theme="dusk"] .today-card, html[data-theme="dusk"] .today-card.todo, html[data-theme="dusk"] .hc-quote,
+html[data-theme="dusk"] .cal-day, html[data-theme="dusk"] .recent-item, html[data-theme="dusk"] .j-step.on { background: var(--card); }
+html[data-theme="dusk"] .hc-quote p { color: #CFD2C6; }
+html[data-theme="dusk"] .today-card.ready, html[data-theme="dusk"] .hc-stat.hot, html[data-theme="dusk"] .cal-day.has,
+html[data-theme="dusk"] .shop-row.low, html[data-theme="dusk"] .alert-row.brewing { background: #4A4331; box-shadow: none; }
+html[data-theme="dusk"] .photo-prev, html[data-theme="dusk"] [data-photo-prev] { background: rgba(255,255,255,.04); }
+
+/* Tags, bars, badges */
+html[data-theme="dusk"] .tag { background: #4C6140; color: #E6EEDC; border-color: transparent; }
+html[data-theme="dusk"] .shop-tag { background: #5A4A30; color: #F1DDB9; border-color: transparent; }
+html[data-theme="dusk"] .shop-tag.low { background: #D4776B; color: #2A1612; }
+html[data-theme="dusk"] .bar > i { background: #A3B98A; }
+html[data-theme="dusk"] .bar.ready > i { background: linear-gradient(90deg, #C6675C, #D4776B); }
+html[data-theme="dusk"] .low-row:not(.none) .low-left { color: #E2B46A; }
+html[data-theme="dusk"] .switch span::after { background: #EDEAE0; }
+
+/* Inputs, tab bar, sidebar, full-screen pages */
+html[data-theme="dusk"] input, html[data-theme="dusk"] select, html[data-theme="dusk"] textarea { color-scheme: dark; }
+html[data-theme="dusk"] ::placeholder { color: #8D9286; }
+html[data-theme="dusk"] .tabbar { background: #262E29; box-shadow: 0 -2px 10px rgba(0,0,0,.25); }
+html[data-theme="dusk"] .pin-lock, html[data-theme="dusk"] .welcome { background: radial-gradient(ellipse at 50% 30%, #3A463F, #262E29 72%); }
+html[data-theme="dusk"] .welcome { --w-bg: #2C3530; --w-ink: #EDEAE0; --w-text: #EDEAE0; --w-soft: #B8BCB1; }
+@media (min-width: 900px) {
+  html[data-theme="dusk"] .sidebar { background: #262E29; box-shadow: inset -1px 0 0 rgba(255,255,255,.04); }
+  html[data-theme="dusk"] .sidebar [data-tab]:hover { background: rgba(163,185,138,.12); color: #EDEAE0; }
+}
