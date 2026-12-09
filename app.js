@@ -32,6 +32,10 @@ function load() {
 
 let state = load();
 
+// Automatic updates (see "Automatic updates" near the end of the file).
+const UPDATED_KEY = 'mtws-just-updated';
+let updateWaiting = false;
+
 function save() {
   try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); }
   catch (e) { toast('Could not save on this device. Check that storage is not blocked.'); }
@@ -1634,6 +1638,7 @@ function closeSheet() {
   $('#sheet-root').innerHTML = '';
   document.body.style.overflow = '';
   if (heldWhileEditing) { heldWhileEditing = false; setTimeout(pullChanges, 50); }
+  if (updateWaiting) setTimeout(reloadForUpdate, 300);
 }
 
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('#sheet-root').firstChild) closeSheet(); });
@@ -1862,6 +1867,10 @@ function welcomeArt(part) {
 
 function showWelcome() {
   if ($('#welcome')) return;
+  // Reloaded because a new version came out: skip the welcome, just say so.
+  let justUpdated = false;
+  try { justUpdated = sessionStorage.getItem(UPDATED_KEY) === '1'; sessionStorage.removeItem(UPDATED_KEY); } catch (e) { /* ignore */ }
+  if (justUpdated) { setTimeout(() => toast('The app was updated to the latest version.'), 400); return; }
   const h = new Date().getHours();
   const part = h >= 5 && h < 12 ? 'morning' : h >= 12 && h < 17 ? 'afternoon' : 'evening';
   const name = session?.user?.user_metadata?.name;
@@ -1953,6 +1962,33 @@ setInterval(() => {
   if (document.visibilityState === 'visible' && !document.body.classList.contains('signed-out')) loadMembership().then(m => m ? (startLive(), pullChanges()) : showNotMember());
 }, 5 * 60 * 1000);
 
+/* ---------- Automatic updates ---------- */
+
+// Every open app checks for a new version every few minutes and whenever it comes back on
+// screen. When one is published, the service worker swaps in the new files and the app
+// reloads itself, but never in the middle of a form or while someone is typing.
+async function reloadForUpdate() {
+  if ($('#sheet-root').firstChild || document.activeElement?.matches('input, textarea, select')) {
+    updateWaiting = true; // closeSheet() or the next blur tries again
+    return;
+  }
+  updateWaiting = false;
+  await pushChanges(); // nothing unsaved gets left behind
+  try { sessionStorage.setItem(UPDATED_KEY, '1'); } catch (e) { /* ignore */ }
+  location.reload();
+}
+
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-  navigator.serviceWorker.register('sw.js').catch(() => {});
+  let hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController) { hadController = true; return; } // very first install, not an update
+    reloadForUpdate();
+  });
+  navigator.serviceWorker.register('sw.js').then(reg => {
+    const check = () => { if (navigator.onLine) reg.update().catch(() => {}); };
+    setInterval(check, 5 * 60 * 1000);
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') check(); });
+  }).catch(() => {});
+  // Finished typing in a search box while an update was waiting.
+  document.addEventListener('focusout', () => { if (updateWaiting) setTimeout(reloadForUpdate, 300); });
 }
