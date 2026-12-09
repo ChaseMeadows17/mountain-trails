@@ -554,8 +554,9 @@ function viewBatches(kind) {
 
   const head = kind === 'tincture'
     ? pageHead(sprigArt('lavender', 56, 56), 'Tinctures', all.length
-        ? [totalGallons(all) ? `${fmtQty(totalGallons(all))} gal in jars` : '', plural(all.length, 'jar'),
+        ? [totalGallons(all) ? `${fmtQty(totalGallons(all))} gal brewing` : '',
            all.filter(b => batchInfo(b).ready).length ? `${all.filter(b => batchInfo(b).ready).length} ready to strain` : ''].filter(Boolean).join(' · ')
+          || 'Track your tinctures and never miss a harvest.'
         : 'Track your tinctures and never miss a harvest.', 'add-batch')
     : pageHead(sprigArt('calendula', 56, 56), 'Salves', 'Track your salve batches from start to finish.', 'add-batch');
 
