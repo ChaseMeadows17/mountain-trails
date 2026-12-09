@@ -224,6 +224,7 @@ function render() {
   else if (ui.tab === 'inventory') v.innerHTML = viewInventory();
   else if (ui.tab === 'recipes') v.innerHTML = ui.recipeId ? viewRecipe() : viewRecipes();
   else if (ui.tab === 'teas') v.innerHTML = ui.recipeId ? viewRecipe() : viewTeas();
+  else if (ui.tab === 'alerts') v.innerHTML = viewAlerts();
   else v.innerHTML = viewSettings();
   bindView();
 }
@@ -937,13 +938,60 @@ function viewRecipes() {
     <div class="list">${items.map(recipeCard).join('') || '<p class="fineprint">No matches.</p>'}</div>`;
 }
 
+// "Shopify: Settle (calming drops for dogs) · 7 in stock", or a quiet "Not linked to Shopify".
+function shopLinkLine(r) {
+  if (!shop.products.length) return '';
+  const linked = shop.products.filter(p => p.match_name && !p.ignored && sameName(p.match_name, r.name));
+  if (!linked.length) return '<p class="shop-link none">Not linked to Shopify</p>';
+  return linked.map(p => `<p class="shop-link ${p.available <= p.low_at ? 'low' : ''}"><span>Shopify:</span> ${esc(p.title)} · <b>${p.available}</b> in stock</p>`).join('');
+}
+
 function recipeCard(r) {
   return `<button class="card" data-open-recipe="${r.id}">
     <div class="thumb">${r.photo ? `<img class="photo" src="${r.photo}" alt="">` : r.type === 'tea' ? teaArt() : sprigArt(r.name)}</div>
     <div><h3>${esc(r.name)}</h3><span class="tag">${TYPE_LABEL[r.type]}</span>
-      <p class="meta">${esc(r.description || r.ingredients.map(i => i.name).filter(Boolean).join(', '))}</p></div>
+      <p class="meta">${esc(r.description || r.ingredients.map(i => i.name).filter(Boolean).join(', '))}</p>
+      ${shopLinkLine(r)}</div>
     <span class="chev">${ICONS.chev}</span>
   </button>`;
+}
+
+/* ---------- Stock alerts ---------- */
+
+// One row per linked product: its Shopify stock, the number that triggers an alert, and
+// whether it's alerting now (low with nothing brewing shows on Home and in the 9 AM notice).
+function viewAlerts() {
+  const head = `<div class="backbar"><button class="iconbtn" data-go="settings" aria-label="Back to settings">${ICONS.back}</button></div>`
+    + pageHead(`<span style="color:var(--forest)">${ICONS.bell}</span>`, 'Stock alerts', 'Choose how low each product can get before it shows on Home.', null);
+  const linked = shop.products.filter(p => p.match_name && !p.ignored);
+  if (!linked.length) {
+    return head + `<div class="empty">${sprigArt('alerts', 70, 70)}<h3>No linked products yet</h3>
+      <p>Link Shopify products to your tinctures first, from a recipe's Edit form or Settings → Shopify → Products &amp; links.</p>
+      <button class="btn" data-act="shop-links">Link products</button></div>`;
+  }
+  const editable = canEdit('inventory');
+  const state3 = p => p.available > p.low_at ? 'ok' : brewingFor(p.match_name) ? 'brewing' : 'alert';
+  const order = { alert: 0, brewing: 1, ok: 2 };
+  const rows = [...linked].sort((a, b) => order[state3(a)] - order[state3(b)] || a.match_name.localeCompare(b.match_name)).map(p => {
+    const s = state3(p);
+    return `<div class="alert-row ${s}">
+      <div class="alert-info">
+        <b>${esc(p.match_name)}</b>
+        <small>${esc(p.title)}</small>
+        <span class="alert-status ${s}">${s === 'alert' ? 'Alerting · low, nothing brewing' : s === 'brewing' ? 'Low · a batch is on the way' : 'OK'}</span>
+      </div>
+      <div class="alert-nums">
+        <div class="alert-stock"><b>${p.available}</b><small>in stock</small></div>
+        <label class="alert-at"><small>Alert at</small>
+          <input type="number" min="0" max="9999" inputmode="numeric" data-alertat="${esc(p.product_id)}" value="${p.low_at}" ${editable ? '' : 'disabled'} aria-label="Alert at for ${esc(p.match_name)}"></label>
+      </div>
+    </div>`;
+  }).join('');
+  const alerting = linked.filter(p => state3(p) === 'alert').length;
+  return head + `
+    <div class="notice">${ICONS.bell}<span>${alerting ? `<b>${alerting}</b> ${alerting === 1 ? 'product is' : 'products are'} alerting now.` : 'Nothing is alerting right now.'} An alert shows when stock is <b>at or below</b> its number and nothing is brewing.</span></div>
+    ${editable ? `<div class="alert-bulk"><span>Set all to</span><input type="number" min="0" max="9999" inputmode="numeric" id="alert-all" value="10" aria-label="Alert number for every product"><button class="btn ghost" data-act="alert-all" style="min-height:40px">Apply to all</button></div>` : ''}
+    <div class="alert-list">${rows}</div>`;
 }
 
 function viewTeas() {
@@ -1211,6 +1259,8 @@ function viewSettings() {
           ? `Last sync had a problem: ${esc(shop.status.last_error.slice(0, 140))}`
           : shop.status?.last_ok ? `${shop.status.products} products · synced ${timeAgo(shop.status.last_ok)}. Updates every hour.` : 'Updates every hour.'}</small></div>
         ${canEdit('tinctures') ? '<button class="btn ghost" data-act="shop-sync" style="min-height:40px">Sync now</button>' : ''}</div>
+      <div class="row"><div class="label">Stock alerts<small>How low each product can get before it shows on Home.</small></div>
+        <button class="btn ghost" data-go="alerts" style="min-height:40px">Open</button></div>
       <div class="row"><div class="label">Products &amp; links<small>${shop.products.filter(p => p.match_name && !p.ignored).length} products linked to tinctures. Linked products alert you when they run low and nothing is brewing.</small></div>
         <button class="btn ghost" data-act="shop-links" style="min-height:40px">Open</button></div>
     </section>` : ''}
@@ -2064,6 +2114,13 @@ function bindView() {
     }
     else if (act === 'shop-links') shopLinksSheet();
     else if (act === 'shop-sync') syncShopNow();
+    else if (act === 'alert-all') {
+      const n = Math.max(0, Math.min(9999, Math.round(Number($('#alert-all').value) || 0)));
+      const linked = shop.products.filter(p => p.match_name && !p.ignored);
+      if (confirm(`Set the alert number to ${n} for all ${linked.length} linked products?`)) {
+        Promise.all(linked.map(p => saveShopLink(p.product_id, { low_at: n }))).then(() => { render(); toast(`All alerts set to ${n}.`); });
+      }
+    }
     else if (act === 'clear-pin') { if (confirm('Turn off the PIN on this device?')) { localStorage.removeItem(PIN_KEY); render(); toast('PIN turned off.'); } }
   };
 
@@ -2087,6 +2144,12 @@ function bindView() {
   const imp = $('#import', v);
   if (imp) imp.onchange = () => { if (imp.files[0]) importData(imp.files[0]); imp.value = ''; };
   if ($('#people-list', v)) bindPeople(v);
+  $$('[data-alertat]', v).forEach(inp => inp.onchange = async () => {
+    const n = Math.max(0, Math.min(9999, Math.round(Number(inp.value) || 0)));
+    inp.value = n;
+    await saveShopLink(inp.dataset.alertat, { low_at: n });
+    render();
+  });
   const homeStyle = $('#home-style', v);
   if (homeStyle) homeStyle.onchange = () => {
     state.settings.homeStyle = homeStyle.value;
